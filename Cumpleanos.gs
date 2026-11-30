@@ -54,7 +54,7 @@ const GUIA_DEL_BOT = [
     '/recomanarpelis títol o preferències — troba pel·lícules semblants amb fonts en línia.',
   '📸 Fototeca\n' +
     '/capalalbum o /afegirimatge — posa l’ordre al peu d’una foto o respon a una foto amb l’ordre per desar-la. ' +
-    'Quan el bot sigui administrador, reacciona a una foto amb ✍️ per desar-la gratis. També serveixen 📸 i 📷. El bot confirma que l’ha desada amb ✍️.\n' +
+    'Quan el bot sigui administrador, reacciona a una foto amb 🍓 per desar-la gratis. També serveixen 📸 i 📷. El bot confirma que l’ha desada amb 🍓.\n' +
     '/obrelalbum o /veureimatgerandom — mostra una foto a l’atzar de l’àlbum del grup.\n' +
     '/fercartell [estil:nom] [frase] — fes un cartell amb la teva frase o amb una de Veritats si la deixes en blanc. ' +
     'Tria mut, neó o western amb /fercartell estil:neó Avui hi ha sessió doble. Consulta les opcions amb /fercartell estils.'
@@ -1068,8 +1068,7 @@ function fotoDelMissatge_(m) {
   return foto ? {id: foto.file_id, unica: foto.file_unique_id} : null;
 }
 
-// La Bot API enumera la reacció estàndard sense el selector de presentació.
-const EMOJI_CONFIRMAR_FOTO = '✍';
+const EMOJI_CONFIRMAR_FOTO = '🍓';
 
 function esEmojiAlbum_(emoji) {
   return [EMOJI_CONFIRMAR_FOTO, '📸', '📷'].includes((emoji || '').replace(/[\uFE0E\uFE0F]/g, ''));
@@ -1077,7 +1076,7 @@ function esEmojiAlbum_(emoji) {
 
 function teReaccioAlbumPersonalitzada_(ids, token) {
   const cache = CacheService.getScriptCache();
-  const clau = id => 'emoji_album_v2/' + id;
+  const clau = id => 'emoji_album/' + EMOJI_CONFIRMAR_FOTO + '/' + id;
   const coneguts = cache.getAll(ids.map(clau));
   if (ids.some(id => coneguts[clau(id)] === 'si')) return true;
   const pendents = ids.filter(id => !coneguts[clau(id)]);
@@ -1161,7 +1160,7 @@ function processarFoto_(feina, config, props) {
   const pendent = 'REACCIO_PENDENT/' + config.LIBRO + '/' + referencia;
   let registre;
   if (!versio) {
-    // Els reintents creats abans d’admetre ✍ conserven el camp camera.
+    // Els reintents de les primeres versions conserven el camp camera.
     if (!feina.reaccioAlbum && !feina.camera && !teReaccioAlbumPersonalitzada_(feina.emojis, config.TOKEN)) return;
     registre = buscarFotoIndexada_(config, referencia, false);
     if (!registre?.id) {
