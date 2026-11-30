@@ -54,7 +54,7 @@ const GUIA_DEL_BOT = [
     '/recomanarpelis títol o preferències — troba pel·lícules semblants amb fonts en línia.',
   '📸 Fototeca\n' +
     '/capalalbum o /afegirimatge — posa l’ordre al peu d’una foto o respon a una foto amb l’ordre per desar-la. ' +
-    'Quan el bot sigui administrador, també pots reaccionar amb 📸 o 📷 a una foto que hagi rebut. El bot et confirma que és a l’àlbum amb la mateixa reacció.\n' +
+    'Quan el bot sigui administrador, reacciona a una foto amb ✍️ per desar-la gratis. També serveixen 📸 i 📷. El bot confirma que l’ha desada amb ✍️.\n' +
     '/obrelalbum o /veureimatgerandom — mostra una foto a l’atzar de l’àlbum del grup.\n' +
     '/fercartell [estil:nom] [frase] — fes un cartell amb la teva frase o amb una de Veritats si la deixes en blanc. ' +
     'Tria mut, neó o western amb /fercartell estil:neó Avui hi ha sessió doble. Consulta les opcions amb /fercartell estils.'
@@ -1068,27 +1068,29 @@ function fotoDelMissatge_(m) {
   return foto ? {id: foto.file_id, unica: foto.file_unique_id} : null;
 }
 
-function esEmojiCamera_(emoji) {
-  return ['📸', '📷'].includes((emoji || '').replace(/[\uFE0E\uFE0F]/g, ''));
+// La Bot API enumera la reacció estàndard sense el selector de presentació.
+const EMOJI_CONFIRMAR_FOTO = '✍';
+
+function esEmojiAlbum_(emoji) {
+  return [EMOJI_CONFIRMAR_FOTO, '📸', '📷'].includes((emoji || '').replace(/[\uFE0E\uFE0F]/g, ''));
 }
 
-function idCameraPersonalitzada_(ids, token) {
+function teReaccioAlbumPersonalitzada_(ids, token) {
   const cache = CacheService.getScriptCache();
-  const clau = id => 'emoji_album/' + id;
+  const clau = id => 'emoji_album_v2/' + id;
   const coneguts = cache.getAll(ids.map(clau));
-  const conegut = ids.find(id => coneguts[clau(id)] === 'si');
-  if (conegut) return conegut;
+  if (ids.some(id => coneguts[clau(id)] === 'si')) return true;
   const pendents = ids.filter(id => !coneguts[clau(id)]);
   for (let i = 0; i < pendents.length; i += 200) {
     const lot = pendents.slice(i, i + 200);
     const stickers = telegram_(token, 'getCustomEmojiStickers', {custom_emoji_ids: lot});
-    const cameres = new Set(stickers.filter(s => esEmojiCamera_(s.emoji)).map(s => s.custom_emoji_id));
+    const admesos = new Set(stickers.filter(s => esEmojiAlbum_(s.emoji)).map(s => s.custom_emoji_id));
     const valors = {};
-    for (const id of lot) valors[clau(id)] = cameres.has(id) ? 'si' : 'no';
+    for (const id of lot) valors[clau(id)] = admesos.has(id) ? 'si' : 'no';
     cache.putAll(valors, 21600);
-    if (cameres.size) return lot.find(id => cameres.has(id));
+    if (admesos.size) return true;
   }
-  return null;
+  return false;
 }
 
 function compteDelBot_(config) {
@@ -1131,9 +1133,9 @@ function processarActualitzacioFoto_(update, config, props) {
     const afegides = update.message_reaction_count
       ? reaccio.reactions.filter(r => r.total_count > 0).map(r => r.type)
       : reaccio.new_reaction.filter(r => !reaccio.old_reaction.some(v => mateixTipus(v, r)));
-    feina.camera = afegides.find(r => r.type === 'emoji' && esEmojiCamera_(r.emoji))?.emoji;
+    feina.reaccioAlbum = afegides.some(r => r.type === 'emoji' && esEmojiAlbum_(r.emoji));
     feina.emojis = [...new Set(afegides.filter(r => r.type === 'custom_emoji').map(r => r.custom_emoji_id))];
-    if (!feina.camera && !feina.emojis.length) return;
+    if (!feina.reaccioAlbum && !feina.emojis.length) return;
   } else {
     if (!m.photo?.length && !update.edited_message) return;
     feina.foto = m.photo?.length ? fotoDelMissatge_(m) : null;
@@ -1157,18 +1159,14 @@ function processarActualitzacioFoto_(update, config, props) {
 function processarFoto_(feina, config, props) {
   const {referencia, foto, versio} = feina;
   const pendent = 'REACCIO_PENDENT/' + config.LIBRO + '/' + referencia;
-  let registre, reaccio;
+  let registre;
   if (!versio) {
-    if (feina.camera) reaccio = {type: 'emoji', emoji: feina.camera};
-    else {
-      const id = idCameraPersonalitzada_(feina.emojis, config.TOKEN);
-      if (!id) return;
-      reaccio = {type: 'custom_emoji', custom_emoji_id: id};
-    }
+    // Els reintents creats abans d’admetre ✍ conserven el camp camera.
+    if (!feina.reaccioAlbum && !feina.camera && !teReaccioAlbumPersonalitzada_(feina.emojis, config.TOKEN)) return;
     registre = buscarFotoIndexada_(config, referencia, false);
     if (!registre?.id) {
       // Telegram pot lliurar la reacció abans que el webhook rebi la foto.
-      if (!props.getProperty(pendent)) props.setProperty(pendent, JSON.stringify({instant: feina.instant, reaccio}));
+      if (!props.getProperty(pendent)) props.setProperty(pendent, JSON.stringify({instant: feina.instant}));
       return;
     }
     if (feina.instant < registre.desDe) return;
@@ -1188,18 +1186,17 @@ function processarFoto_(feina, config, props) {
     }
     const previa = JSON.parse(props.getProperty(pendent) || 'null');
     if (!registre.id || !previa || previa.instant < registre.desDe) return;
-    reaccio = previa.reaccio;
   }
   if (registre.estat !== 'Confirmada') {
     const estat = registre.rang.getCell(1, 5);
-    if (!registre.estat || registre.estat === 'Desada') {
-      if (!registre.estat) afegirFoto_({id: registre.id, unica: registre.unica}, config);
-      // Si falla Telegram, el reintent conserva exactament l’emoji que ha arxivat la foto.
-      estat.setValue(JSON.stringify(reaccio));
+    if (!registre.estat) {
+      afegirFoto_({id: registre.id, unica: registre.unica}, config);
+      estat.setValue('Desada');
       SpreadsheetApp.flush();
-    } else reaccio = JSON.parse(registre.estat);
+    }
     try {
-      telegram_(config.TOKEN, 'setMessageReaction', {chat_id: config.GRUPO, message_id: feina.missatge, reaction: [reaccio]});
+      telegram_(config.TOKEN, 'setMessageReaction', {chat_id: config.GRUPO, message_id: feina.missatge,
+        reaction: [{type: 'emoji', emoji: EMOJI_CONFIRMAR_FOTO}]});
       estat.setValue('Confirmada');
     } catch (error) {
       if (error.codigo !== 400 && error.codigo !== 403) throw error;
