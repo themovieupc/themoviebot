@@ -104,8 +104,18 @@ Per actualitzar una instal·lació, copia la versió nova del fitxer al projecte
 
 Qualsevol persona de la comunitat pot proposar una idea, comunicar un error o enviar un canvi. Per explicar un error, indica l’ordre, el resultat que esperaves i què ha passat, amb dades d’exemple. [Obre una incidència](https://github.com/themovieupc/themoviebot/issues)
 
-1. Fes un *fork* del repositori i crea una branca per al canvi. Per provar-lo, munta una instància amb el teu propi bot, un grup de proves i un full buit. No et cal accés al bot del grup.
+1. Clona el repositori de l’organització i crea una branca per al teu canvi. Si ja el tens clonat, entra a la carpeta i comença per `git switch main`.
+
+   ```sh
+   git clone https://github.com/themovieupc/themoviebot.git
+   cd themoviebot
+   git switch main
+   git pull --ff-only
+   git switch -c millora-fototeca
+   ```
+
+   Tria un nom de branca que descrigui el canvi. Qualsevol persona pot clonar el projecte. Per pujar-hi la teva branca, et cal permís d’escriptura en aquest repositori. Si encara et falta, demana’l a qui administra TheMovieUPC. Pots provar el canvi amb el teu bot, un grup de proves i un full buit.
 2. Trobaràs tot el codi a [Cumpleanos.gs](./Cumpleanos.gs). `doPost` rep el webhook i `leerComandos` gestiona la consulta periòdica. `responderComando_` distribueix les ordres. `processarCuaIA_` permet executar fins a tres consultes d’IA alhora. Les operacions que modifiquen dades compartides utilitzen bloquejos i identificadors per gestionar els reintents.
 3. Si afegeixes una ordre, revisa `COMANDES`, `GUIA_DEL_BOT`, el gestor corresponent i el menú de Telegram a `instalarComandos_`. Si canvies el menú de Telegram, actualitza el marcador de versió a `actualitzarFullVinculat_` perquè arribi als grups ja vinculats. Actualitza també els exemples d’aquest README.
 4. Prova el recorregut sencer al teu grup. Per exemple, per a un canvi de fototeca, desa la mateixa foto des de dos comptes, revisa que hi hagi una sola fila a **Fototeca** i recupera-la amb `/obrelalbum`.
-5. Obre una *pull request* a `main` amb una explicació del canvi i de com l’has provat. Fes servir dades fictícies a les captures i als exemples. [Pull requests de TheMovieBot](https://github.com/themovieupc/themoviebot/pulls)
+5. Revisa els canvis amb `git diff`, afegeix els fitxers que hagis modificat amb `git add` i crea el commit. Puja la branca amb `git push -u origin HEAD`. A GitHub, obre una *pull request* de la teva branca cap a `main`. Explica què has canviat i com ho has provat, amb dades fictícies a les captures i als exemples. [Pull requests de TheMovieBot](https://github.com/themovieupc/themoviebot/pulls)
