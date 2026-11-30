@@ -102,6 +102,8 @@ Per actualitzar una instal·lació, copia la versió nova del fitxer al projecte
 
 ## Com contribuir
 
+La persona responsable del bot publica els seus canvis directament a `main`. Les altres persones que hi contribueixen creen una branca per canvi i obren una *pull request*.
+
 Qualsevol persona de la comunitat pot proposar una idea, comunicar un error o enviar un canvi. Per explicar un error, indica l’ordre, el resultat que esperaves i què ha passat, amb dades d’exemple. [Obre una incidència](https://github.com/themovieupc/themoviebot/issues)
 
 1. Clona el repositori de l’organització i crea una branca per al teu canvi. Si ja el tens clonat, entra a la carpeta i comença per `git switch main`.
