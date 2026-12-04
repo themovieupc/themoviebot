@@ -1225,7 +1225,8 @@ function responderComando_(mensaje, config, props, id) {
   const respuesta = {chat_id: config.GRUPO};
   if (mensaje.is_topic_message && mensaje.message_thread_id) respuesta.message_thread_id = mensaje.message_thread_id;
   const ultimaGenerada = ['ULTIMA_GENERADA', config.USUARIO_BOT, config.LIBRO, config.GRUPO, respuesta.message_thread_id || 0].join('/');
-  let generada = false;
+  const clauRespostaIA = 'RESPOSTA_IA_' + config.USUARIO_BOT + '_' + id;
+  let memoriaGenerada;
   try {
     if (comando === 'guia') respuesta.text = GUIA_DEL_BOT;
     else if (comando === 'saluda') respuesta.text = 'Hola, colla! 👋';
@@ -1241,11 +1242,20 @@ function responderComando_(mensaje, config, props, id) {
       respuesta.text = guardarVeritatGenerada_(partes[3], ultimaGenerada, config, props, id);
     }
     else if (ORDRES_IA.includes(comando)) {
-      const clau = 'RESPOSTA_IA_' + config.USUARIO_BOT + '_' + id;
-      const resultat = JSON.parse(props.getProperty(clau) || 'null');
+      const resultat = JSON.parse(props.getProperty(clauRespostaIA) || 'null');
       if (!resultat) throw new Error('Falta processar la consulta d’IA.');
+      if (resultat.publicada) return;
       respuesta.text = resultat.text;
-      generada = resultat.generada;
+      if (resultat.generada) {
+        // Altres respostes es poden haver publicat mentre el model treballava fora del bloqueig.
+        memoriaGenerada = memoriaDeVeritats_(props.getProperties());
+        const tema = partes[3] || '';
+        if (veritatRepetida_(respuesta.text, memoriaGenerada.textos, tema)) {
+          const desades = textosDeVeritats_(prepararVeritats_(SpreadsheetApp.openById(config.LIBRO)));
+          respuesta.text = veritatDeReserva_(tema, desades, memoriaGenerada.textos);
+          props.setProperty(clauRespostaIA, JSON.stringify({text: respuesta.text, generada: true}));
+        }
+      }
     }
     else if (comando === 'calendari') respuesta.text = consultarCalendari_(config.LIBRO, partes[3] || '');
     else if (comando === 'aniversaris') respuesta.text = consultarAniversaris_(config.LIBRO, partes[3] || '');
@@ -1267,6 +1277,7 @@ function responderComando_(mensaje, config, props, id) {
     else respuesta.text = gestionarVerdad_(comando, partes[3] || '', config.LIBRO);
   } catch (error) {
     if (!(error instanceof ErrorDePestanya)) throw error;
+    memoriaGenerada = null;
     respuesta.text = error.message;
   }
   const clauPagina = 'PAGINA_' + config.USUARIO_BOT + '_' + id;
@@ -1276,7 +1287,7 @@ function responderComando_(mensaje, config, props, id) {
       if (enviat?.photo) processarActualitzacioFoto_({update_id: id, message: enviat}, config, props);
     } else if (respuesta.text.length <= 4096) {
       telegram_(config.TOKEN, 'sendMessage', respuesta);
-      if (generada) props.setProperty(ultimaGenerada, respuesta.text);
+      if (memoriaGenerada) recordarVeritat_(memoriaGenerada, respuesta.text, ultimaGenerada, clauRespostaIA, props);
     } else {
       const pagines = paginesTelegram_(respuesta.text);
       for (let i = Number(props.getProperty(clauPagina) || 0); i < pagines.length; i++) {
@@ -1678,6 +1689,63 @@ function guardarVeritatGenerada_(argument, ultima, config, props, id) {
 }
 
 const PROBABILITAT_RECLAM = 1 / 8;
+const MAX_VERITATS_RECENTS = 12;
+
+function memoriaDeVeritats_(config) {
+  const ambit = [config.USUARIO_BOT, config.LIBRO, config.GRUPO].join('/') + '/';
+  const clau = 'HISTORIAL_GENERADES/' + ambit;
+  const torn = Number(config[clau] || 0);
+  let textos;
+  if (torn) {
+    textos = Array.from({length: Math.min(torn, MAX_VERITATS_RECENTS)}, (_, i) =>
+      config[clau + ((torn - 1 - i) % MAX_VERITATS_RECENTS)]).filter(Boolean);
+  } else {
+    // Abans de l’historial només es conservava l’última publicació de cada tema.
+    textos = [...new Set(Object.keys(config).filter(k => k.startsWith('ULTIMA_GENERADA/' + ambit))
+      .map(k => config[k]).filter(Boolean))].slice(0, MAX_VERITATS_RECENTS);
+  }
+  return {clau, torn, textos};
+}
+
+function recordarVeritat_(memoria, text, ultima, rebut, props) {
+  const canvis = {[ultima]: text, [rebut]: JSON.stringify({publicada: true})};
+  let torn = memoria.torn;
+  // Una propietat per frase permet desar fins i tot les respostes llargues amb emojis.
+  const noves = torn ? [text] : [...memoria.textos].reverse().concat(text);
+  for (const frase of noves) canvis[memoria.clau + (torn++ % MAX_VERITATS_RECENTS)] = frase;
+  canvis[memoria.clau] = String(torn);
+  props.setProperties(canvis);
+}
+
+function paraulesDeVeritat_(text) {
+  return (treureReclams_(text).toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+    .match(/[\p{L}\p{N}]+/gu) || []).join(' ');
+}
+
+function veritatRepetida_(text, anteriors, tema) {
+  // El tema pot aparèixer en dues bromes diferents. Comparem la resta de la frase.
+  const temaNet = paraulesDeVeritat_(tema);
+  const net = frase => {
+    const paraules = paraulesDeVeritat_(frase.replace(/«[^»]*»/gu, ' ')) || paraulesDeVeritat_(frase);
+    return temaNet ? (' ' + paraules + ' ').split(' ' + temaNet + ' ').join(' ').trim() || paraules : paraules;
+  };
+  const nova = net(text);
+  const mots = nova.split(' ');
+  const inici = mots.slice(0, 5).join(' ');
+  const final = mots.slice(-5).join(' ');
+  const trigrams = paraules => new Set(paraules.slice(2).map((_, i) => paraules.slice(i, i + 3).join(' ')));
+  const grups = trigrams(mots);
+  return anteriors.some((anterior, i) => {
+    const previa = net(anterior);
+    if (nova === previa) return true;
+    if (mots.length < 5) return false;
+    if (previa.endsWith(' ' + final) || (i < 3 && previa.startsWith(inici + ' '))) return true;
+    const altres = trigrams(previa.split(' '));
+    let comuns = 0;
+    for (const grup of grups) if (altres.has(grup)) comuns++;
+    return comuns >= 3 && 2 * comuns >= Math.min(grups.size, altres.size);
+  });
+}
 
 function estilDeVeritat_(admetReclam) {
   const idea = aLAtzar_([
@@ -1690,7 +1758,10 @@ function estilDeVeritat_(admetReclam) {
     ? 'Si fa més gràcia, pots explicar-ho com una exclusiva, posar-hi una sirena o tancar amb «PASSA-HO».'
     : 'Entra directament en la broma i acaba amb el remat. Evita els titulars d’alerta, les sirenes i les crides a reenviar el missatge.';
   return 'Inventa un acudit nou en català, en una o dues frases, com si l’expliquessis a la colla. ' +
-    'Fes servir el tema si n’hi ha. Les veritats del full et donen personatges i referències. ' + idea + ' ' + to;
+    'Fes servir el tema si n’hi ha. Les veritats del full et donen personatges i referències. ' +
+    'Les generadesRecents són acudits que el grup ja ha llegit, fins i tot si ningú els ha guardat. ' +
+    'Canvia la premissa, l’arrencada i el remat. Reaprofitar la mateixa escena canviant el nom, el tema o els emojis també és repetir-la. ' +
+    idea + ' ' + to;
 }
 
 function treureReclams_(text) {
@@ -1701,6 +1772,54 @@ function treureReclams_(text) {
     .replace(/^(?:exclusiva|última hora)\s*[:!🚨][\s:!🚨\uFE0F]*/iu, '')
     .replace(/(^|[.!?…]\s*|\n\s*)passa[-‑]ho(?:[!.…\s\uFE0F\u200D]|\p{Extended_Pictographic}|\p{Emoji_Modifier})*$/iu, '$1')
     .trim();
+}
+
+function generarVeritatAmbMemoria_(tema, veritats, config) {
+  const recents = memoriaDeVeritats_(config).textos;
+  const admetReclam = Math.random() < PROBABILITAT_RECLAM;
+  const instruccio = CONTEXT_THEMOVIE + ' ' + estilDeVeritat_(admetReclam);
+  const dades = {tema, veritats, generadesRecents: recents.map(text => {
+    const lletres = Array.from(text);
+    return lletres.length <= 420 ? text : lletres.slice(0, 200).join('') + ' … ' + lletres.slice(-200).join('');
+  })};
+  const conegudes = recents.concat(veritats);
+  try {
+    for (let intent = 0; intent < 2; intent++) {
+      const proposta = consultarModel_(config.OPENROUTER_API_KEY, instruccio, dades);
+      const acudit = treureReclams_(proposta);
+      if (!acudit) throw new ErrorFormatIA('La proposta només contenia un reclam.');
+      const text = Array.from(admetReclam ? proposta : acudit).slice(0, 2000).join('');
+      if (!veritatRepetida_(text, conegudes, tema)) return text;
+      dades.propostaDescartada = text;
+      dades.motiu = 'S’assembla massa a una veritat anterior. Inventa una situació diferent i un altre remat.';
+    }
+  } catch (error) {
+    if (!(error instanceof ErrorTemporalIA)) throw error;
+  }
+  const reserva = veritatDeReserva_(tema, veritats, recents);
+  return admetReclam ? aLAtzar_(['🚨 EXCLUSIVA! ' + reserva, reserva + ' PASSA-HO!']) : reserva;
+}
+
+function veritatDeReserva_(argument, veritats, recents) {
+  const tema = Array.from(argument.trim()).slice(0, 120).join('');
+  const [, infinitiu, , complement, remat] = triarEscena_(veritats.join('\n'), tema, recents);
+  const accio = infinitiu + ' ' + complement;
+  const opcions = tema ? [
+    '«' + tema + '» era el títol provisional. El pla definitiu és ' + accio + '.',
+    'Qui ha apuntat «' + tema + '» a l’ordre del dia? Jo havia vingut a ' + accio + '.',
+    'M’han dit «' + tema + '» i he entès que em tocava ' + accio + '.',
+    'Per ' + accio + ' només faltava un nom al cartell. Hi heu posat «' + tema + '».',
+    'Us passo l’única esmena a «' + tema + '». Ara diu «' + accio + '».'
+  ] : [
+    'Avui m’han deixat triar i he proposat ' + accio + '.',
+    'TheMovie busca voluntaris per ' + accio + '.',
+    'Diu consergeria que podem ' + accio + ', però que després recollim.',
+    'Hem ajornat la projecció per ' + accio + '.',
+    'Al torn obert, algú acaba de proposar ' + accio + '.'
+  ];
+  const frases = opcions.map(inici => inici + ' ' + remat);
+  const variades = frases.filter(frase => !veritatRepetida_(frase, recents.slice(0, 3), tema));
+  return aLAtzar_(variades.length ? variades : frases);
 }
 
 function calcularRespostaIA_(ordre, argument, config) {
@@ -1720,30 +1839,11 @@ function calcularRespostaIA_(ordre, argument, config) {
       } finally {
         lock.releaseLock();
       }
-      const admetReclam = ordre === 'generarveritat' && Math.random() < PROBABILITAT_RECLAM;
-      const instruccio = ordre === 'chat'
-        ? 'Respon directament a la pregunta en català amb humor i sarcasme còmplice. Per a una pregunta curta, n’hi ha prou amb una o dues frases. Si et falten dades, digues-ho.'
-        : estilDeVeritat_(admetReclam);
-      const dades = {veritats};
-      dades[ordre === 'chat' ? 'pregunta' : 'tema'] = argument;
-      try {
-        resposta = consultarModel_(config.OPENROUTER_API_KEY, CONTEXT_THEMOVIE + ' ' + instruccio, dades);
-        if (ordre === 'generarveritat') {
-          const acudit = treureReclams_(resposta);
-          if (!acudit) throw new ErrorFormatIA('La proposta només contenia un reclam.');
-          if (!admetReclam) resposta = acudit;
-        }
-      } catch (error) {
-        if (ordre !== 'generarveritat' || !(error instanceof ErrorTemporalIA)) throw error;
-        const [, infinitiu, , complement, remat] = triarEscena_(veritats.join('\n'), argument);
-        const tema = Array.from(argument.trim()).slice(0, 120).join('');
-        const inici = tema ? aLAtzar_([
-          'Vam començar parlant de «' + tema + '» i vam acabar decidint ',
-          'Al marge de l’acta de «' + tema + '», algú hi ha apuntat que ens toca ',
-          'Encara guardem el rebut de «' + tema + '». Resulta que vam pagar per '
-        ]) : aLAtzar_(['TheMovie busca voluntaris per ', 'Hem ajornat la projecció per ', 'A la propera sessió ens toca ']);
-        resposta = inici + infinitiu + ' ' + complement + '. ' + remat;
-        if (admetReclam) resposta = aLAtzar_(['🚨 EXCLUSIVA! ' + resposta, resposta + ' PASSA-HO!']);
+      if (ordre === 'generarveritat') {
+        resposta = generarVeritatAmbMemoria_(argument, veritats, config);
+      } else {
+        const instruccio = 'Respon directament a la pregunta en català amb humor i sarcasme còmplice. Per a una pregunta curta, n’hi ha prou amb una o dues frases. Si et falten dades, digues-ho.';
+        resposta = consultarModel_(config.OPENROUTER_API_KEY, CONTEXT_THEMOVIE + ' ' + instruccio, {veritats, pregunta: argument});
       }
     }
   } catch (error) {
@@ -2004,10 +2104,13 @@ function aLAtzar_(opcions) {
   return opcions[Math.floor(Math.random() * opcions.length)];
 }
 
-function triarEscena_(corpus, tema = '') {
-  const fresques = ESCENES_DEL_GRUP.filter(escena => !corpus.includes(escena[4]));
-  const tematiques = ESCENES_DEL_GRUP.filter(([pista]) => pista.test(tema));
-  const disponibles = tematiques.length ? tematiques : fresques.length ? fresques : ESCENES_DEL_GRUP;
+function triarEscena_(corpus, tema = '', recents = []) {
+  const candidates = ESCENES_DEL_GRUP.filter(escena => !veritatRepetida_(escena[4], recents, ''));
+  const escenes = candidates.length ? candidates : ESCENES_DEL_GRUP;
+  const fresques = escenes.filter(escena => !corpus.includes(escena[4]));
+  const disponibles = fresques.length ? fresques : escenes;
+  const tematiques = disponibles.filter(([pista]) => pista.test(tema));
+  if (tematiques.length) return aLAtzar_(tematiques);
   const afins = disponibles.filter(([pista]) => pista.test(corpus));
   return aLAtzar_(afins.length ? afins : disponibles);
 }
