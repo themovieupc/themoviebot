@@ -11,7 +11,7 @@ const TIPUS_UPDATES = ['message', 'edited_message', 'message_reaction', 'message
 const COMANDES = {
   guia: 'guia', tria: 'tria',
   afegirimatge: 'afegirimatge', veureimatgerandom: 'veureimatgerandom', fercartell: 'fercartell',
-  capalalbum: 'afegirimatge', obrelalbum: 'veureimatgerandom',
+  capalalbum: 'afegirimatge', obrelalbum: 'veureimatgerandom', treudelalbum: 'treudelalbum',
   ratejarpeli: 'ratejarpeli', veureratings: 'veureratings', recomanarpelis: 'recomanarpelis',
   chat: 'chat', generarveritat: 'generarveritat', guardarveritat: 'guardarveritat',
   saluda: 'saluda', saludar: 'saluda',
@@ -56,6 +56,7 @@ const GUIA_DEL_BOT = [
     '/capalalbum o /afegirimatge — posa l’ordre al peu d’una foto o respon a una foto amb l’ordre per desar-la. ' +
     'Quan el bot sigui administrador, reacciona a una foto amb 🍓 per desar-la gratis. També serveixen 📸 i 📷. El bot confirma que l’ha desada amb 🍓.\n' +
     '/obrelalbum o /veureimatgerandom — mostra una foto a l’atzar de l’àlbum del grup.\n' +
+    '/treudelalbum — respon a una foto per treure-la de l’àlbum del grup.\n' +
     '/fercartell [estil:nom] [frase] — fes un cartell amb la teva frase o amb una de Veritats si la deixes en blanc. ' +
     'Tria mut, neó o western amb /fercartell estil:neó Avui hi ha sessió doble. Consulta les opcions amb /fercartell estils.'
 ].join('\n\n');
@@ -474,7 +475,7 @@ function actualitzarFullVinculat_(props, config) {
   if (config.LLIBRE_VERITATS_PENDENTS !== config.LIBRO) {
     prepararPendents_(SpreadsheetApp.openById(config.LIBRO), props);
   }
-  const versio = 'ordres-17/' + config.GRUPO + '/' + config.USUARIO_BOT;
+  const versio = 'ordres-18/' + config.GRUPO + '/' + config.USUARIO_BOT;
   const periode = config.LIBRO + '/' + Utilities.formatDate(new Date(), ZONA, 'yyyy-MM');
   if (config.CALENDARI_MES === periode && config.VERSIO_ORDRES === versio) return;
   const llibre = SpreadsheetApp.openById(config.LIBRO);
@@ -621,6 +622,7 @@ function instalarComandos_(token, grupo, usuario, props, libro) {
       {command: 'guia', description: 'Mostra les ordres del bot amb exemples'},
       {command: 'capalalbum', description: 'Desa la foto adjunta o la que cites a l’àlbum del grup'},
       {command: 'obrelalbum', description: 'Mostra una foto a l’atzar de l’àlbum del grup'},
+      {command: 'treudelalbum', description: 'Respon a una foto per treure-la de l’àlbum del grup'},
       {command: 'fercartell', description: 'Fes un cartell amb una frase. Tria l’estil amb /fercartell estils'},
       {command: 'ratejarpeli', description: 'Desa la nota amb el nom del teu perfil: /ratejarpeli Alien 8,5'},
       {command: 'veureratings', description: 'Consulta totes les notes o filtra per persona, @usuari i pel·lícula'},
@@ -798,7 +800,10 @@ function doPost(e) {
           Object.assign(pendiente.mensaje.from, {username: m.from.username,
             first_name: m.from.first_name, last_name: m.from.last_name});
         }
-        if (COMANDES[ordre[1].toLowerCase()] === 'afegirimatge') pendiente.mensaje.foto = fotoDelMissatge_(m);
+        const comanda = COMANDES[ordre[1].toLowerCase()];
+        if (comanda === 'afegirimatge' || comanda === 'treudelalbum') {
+          pendiente.mensaje.foto = fotoDelMissatge_(m, comanda === 'treudelalbum');
+        }
         const desat = guardarPendiente_(clave, pendiente, props);
         // Les consultes al model poden durar més que el termini de resposta del webhook.
         if (ORDRES_IA.includes(COMANDES[ordre[1].toLowerCase()])) {
@@ -875,6 +880,7 @@ function procesarEvento_(id, mensaje, config, props) {
     props.deleteProperty('TRIA_' + config.USUARIO_BOT + '_' + id);
   }
   const comanda = COMANDES[ordre[1].toLowerCase()];
+  if (comanda === 'treudelalbum') props.deleteProperty('BAIXA_FOTO_' + config.USUARIO_BOT + '_' + id);
   if (comanda === 'veureimatgerandom' || comanda === 'fercartell') props.deleteProperty('FOTO_' + config.USUARIO_BOT + '_' + id);
   if (comanda === 'ratejarpeli' || comanda === 'guardarveritat' || ORDRES_IA.includes(comanda)) {
     props.deleteProperty('CINEMA_' + config.USUARIO_BOT + '_' + id);
@@ -1060,9 +1066,9 @@ function missatgeAmbOrdre_(m) {
   return ordre && COMANDES[ordre[1].toLowerCase()] === 'afegirimatge' ? {...m, text: m.caption} : null;
 }
 
-function fotoDelMissatge_(m) {
+function fotoDelMissatge_(m, permetProtegida = false) {
   const origen = m.photo?.length ? m : m.reply_to_message;
-  if (!origen || origen.has_protected_content || origen.chat?.id !== m.chat?.id) return null;
+  if (!origen || origen.chat?.id !== m.chat?.id || (origen.has_protected_content && !permetProtegida)) return null;
   const versions = (origen.photo || []).filter(f => f.file_id && f.file_unique_id);
   const foto = versions.sort((a, b) => b.width * b.height - a.width * a.height)[0];
   return foto ? {id: foto.file_id, unica: foto.file_unique_id} : null;
@@ -1224,6 +1230,7 @@ function responderComando_(mensaje, config, props, id) {
     if (comando === 'guia') respuesta.text = GUIA_DEL_BOT;
     else if (comando === 'saluda') respuesta.text = 'Hola, colla! 👋';
     else if (comando === 'afegirimatge') respuesta.text = afegirFoto_(mensaje.foto || fotoDelMissatge_(mensaje), config);
+    else if (comando === 'treudelalbum') respuesta.text = treureFoto_(mensaje.foto || fotoDelMissatge_(mensaje, true), config, props, id);
     else if (comando === 'veureimatgerandom' || comando === 'fercartell') {
       Object.assign(respuesta, fotoPerEnviar_(comando, partes[3] || '', config, props, id));
     }
@@ -1334,6 +1341,28 @@ function afegirFoto_(foto, config) {
   return '📸 Foto a l’àlbum! Pots veure’n una amb /obrelalbum.';
 }
 
+function treureFoto_(foto, config, props, id) {
+  if (!foto) return 'Respon a la foto que vols treure de l’àlbum amb /treudelalbum.';
+  const operacio = 'BAIXA_FOTO_' + config.USUARIO_BOT + '_' + id;
+  let estat = JSON.parse(props.getProperty(operacio) || 'null');
+  if (estat?.resposta) return estat.resposta;
+
+  const {full, bot, fotos} = albumDelGrup_(config);
+  if (!estat) {
+    const files = fotos.filter(f => f.unica === foto.unica).map(f => f.fila);
+    estat = {files};
+    props.setProperty(operacio, JSON.stringify(estat));
+  }
+  const coincideix = fila => {
+    const [grup, compte, unica] = full.getRange(fila, 1, 1, 3).getDisplayValues()[0];
+    return grup === String(config.GRUPO) && compte === bot && unica === foto.unica;
+  };
+  const retirada = retirarFilesCoincidents_(full, coincideix, operacio, estat, props);
+  const resposta = retirada ? 'Foto retirada de l’àlbum del grup.' : 'Aquesta foto no és a l’àlbum del grup.';
+  props.setProperty(operacio, JSON.stringify({resposta}));
+  return resposta;
+}
+
 const ESTILS_CARTELL = {
   mut: [29, 26, 37, 255, 227, 173],
   neo: [18, 12, 42, 166, 255, 245, 255, 63, 165, 111, 85, 225],
@@ -1346,9 +1375,9 @@ function fotoPerEnviar_(ordre, argument, config, props, id) {
   const clau = 'FOTO_' + config.USUARIO_BOT + '_' + id;
   let triada = props.getProperty(clau);
   if (ordre === 'veureimatgerandom') {
-    if (!triada) {
-      const {fotos} = albumDelGrup_(config);
-      if (!fotos.length) return {text: 'L’àlbum és buit. Respon a una foto amb /capalalbum per estrenar-lo.'};
+    const {fotos} = albumDelGrup_(config);
+    if (!fotos.length) return {text: 'L’àlbum és buit. Respon a una foto amb /capalalbum per estrenar-lo.'};
+    if (!triada || !fotos.some(f => f.id === triada)) {
       triada = aLAtzar_(fotos).id;
       props.setProperty(clau, triada);
     }

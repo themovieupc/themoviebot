@@ -64,6 +64,8 @@ Els camps entre claudàtors són opcionals. Quan escriguis una ordre, substituei
 
 **Per fer un cartell**, prova `/fercartell estil:neó Avui hi ha sessió doble`. Els estils disponibles són `mut`, `neó` i `western`. Els pots consultar amb `/fercartell estils`. Si omets l’estil, fa servir cinema mut. Si omets la frase, en tria una de **Veritats**. El mateix estil i el mateix text produeixen el mateix disseny. El codi dibuixa el PNG directament a Apps Script i admet frases de fins a 240 caràcters.
 
+**Per treure una foto de l’àlbum**, respon amb `/treudelalbum` a la foto original o a la que ha mostrat el bot amb `/obrelalbum`. El missatge es conserva al xat. Si la voleu tornar a desar, responeu-hi amb `/capalalbum`.
+
 ## On es guarden les dades?
 
 El bot prepara les pestanyes quan les necessita. Les llistes de frases i d’aniversaris comencen buides en una instal·lació nova. Conserva els noms de les pestanyes i les capçaleres si hi treballes a mà.
