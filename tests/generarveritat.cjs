@@ -15,7 +15,7 @@ function grup() {
   const props = {getProperty: k => config[k], getProperties: () => ({...config}),
     setProperty: (k, v) => { config[k] = v; }, setProperties: v => Object.assign(config, v),
     deleteProperty: k => { delete config[k]; }};
-  const ctx = vm.createContext({SpreadsheetApp: {openById: () => ({})}, PropertiesService: {getScriptProperties: () => props},
+  const ctx = vm.createContext({SpreadsheetApp: {openById: () => ({getSheetByName: () => null})}, PropertiesService: {getScriptProperties: () => props},
     LockService: {getScriptLock: () => ({waitLock() {}, releaseLock() {}})}});
   vm.runInContext(codi, ctx);
   vm.runInContext('Math.random = () => 0.01', ctx);

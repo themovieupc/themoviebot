@@ -49,10 +49,11 @@ Els camps entre claudàtors són opcionals. Quan escriguis una ordre, substituei
 
 | Ordre | Què fa |
 | --- | --- |
-| `/veritat` | Tria a l’atzar una de les frases desades. Pots estrenar el recull amb `/afegirveritat La sessió comença quan trobem el cable HDMI.` |
+| `/veritat` o `/fet` | Tria a l’atzar una de les frases desades. Pots estrenar el recull amb `/afegirveritat La sessió comença quan trobem el cable HDMI.` |
 | `/eliminarveritat frase exacta` | Esborra la frase indicada. Cada persona pot fer una eliminació efectiva cada tres hores. |
 | `/generarveritat [tema]` | Inventa una frase amb el to del grup. Recorda les últimes 12 bromes publicades entre tots els temes, encara que ningú les hagi guardades. Amb `/guardarveritat` pots afegir la del teu tema a la col·lecció de `/veritat`. |
 | `/guardarveritat` | Desa l’última veritat que el bot ha generat i publicat al mateix tema de Telegram. Així la pots recuperar amb `/veritat`. |
+| `/afegirmemoria text` | Desa una dada compartida per tots els temes del grup. Per exemple, `/afegirmemoria Les sessions dels dijous són a les 18 h.` La IA la tindrà en compte a `/chat` i `/generarveritat`. |
 | `/chat pregunta` | Et respon. De la conversa només llegeix el que escrius després de /chat en aquest missatge. No veu l’historial ni el missatge que cites. |
 | `/saluda` i `/guia` | El bot et saluda o mostra la guia d’ordres del grup. |
 
@@ -74,7 +75,8 @@ El bot prepara les pestanyes quan les necessita. Les llistes de frases i d’ani
 | --- | --- |
 | **Aniversaris** | Una fila per persona, amb les columnes `Nom`, `Dia` i `Mes`. El bot comprova els aniversaris a partir de les 8 h, hora de Barcelona. |
 | **Calendari** | Graella per setmanes on es poden escriure plans sota la data. **Aniversaris → Obre el calendari** porta al mes en curs. Fes servir l’ID de Telegram per modificar els plans creats amb una ordre. |
-| **Veritats** | Una frase per fila, a partir d’A2, sota la capçalera `Veritat`. És el recull que utilitzen `/veritat` i els cartells sense text. |
+| **Veritats** | Una frase per fila, a partir d’A2, sota la capçalera `Veritat`. És el recull que utilitzen `/veritat`, `/fet` i els cartells sense text. |
+| **Memòria** | Es crea amb la primera ordre `/afegirmemoria`. La columna A identifica el grup i la B conté el text que s’ha escrit després de l’ordre. Per corregir una dada, edita el text de la columna B. Per oblidar-la, esborra la fila. |
 | **Veritats pendents** | Cua per a la publicació diària. Escriu una frase per fila a la columna A sota la capçalera. La columna B, `ID d’enviament`, la gestiona el bot. |
 | **ratejar pelis** | Tres columnes visibles, `Pel·lícula`, `Nom` i `Puntuació`. Si la persona tenia un nom d’usuari públic en puntuar, es desa com a nota de la cel·la del nom. |
 | **Fototeca** | Referències de les fotos desades, amb el grup, el bot, l’ID únic i l’ID de fitxer de Telegram. El bot les torna a enviar des de Telegram sense descarregar els arxius a Drive. |
@@ -86,7 +88,11 @@ A partir de les 12 h, hora de Barcelona, el bot pot publicar la primera veritat 
 
 Crea una clau pròpia a OpenRouter. A Apps Script, obre **Configuració del projecte → Propietats de l’script**, afegeix la propietat `OPENROUTER_API_KEY`, enganxa-hi la clau i desa-la. Prova `/chat quin nom posaries a un cinefòrum de terror?`. El codi demana rutes de preu zero per a l’entrada i la sortida. Els proveïdors gratuïts tenen límits de peticions i de disponibilitat. [Claus d’OpenRouter](https://openrouter.ai/settings/keys) · [Límits del servei](https://openrouter.ai/docs/api/reference/limits)
 
-Per a `/chat` i `/generarveritat`, OpenRouter rep el text que segueix l’ordre, una descripció de TheMovie i les frases del full **Veritats**. Amb `/generarveritat` rep també les bromes generades recentment al grup per evitar repetir-ne les idees i els remats. El bot guarda aquest historial a les propietats de l’script després de publicar la resposta a Telegram. Per a les recomanacions, el bot consulta la Viquipèdia amb el títol i pot passar al model les preferències i les fitxes que ha trobat. Sense clau, les consultes per títol encara poden retornar enllaços si s’han trobat pel·lícules relacionades. Les puntuacions, els plans, els aniversaris, l’àlbum i els cartells funcionen sense OpenRouter.
+Per a `/chat` i `/generarveritat`, OpenRouter rep el text que segueix l’ordre, una descripció de TheMovie, les frases de **Veritats** i les dades que el grup ha desat explícitament a **Memòria**. Amb `/generarveritat` rep també les bromes generades recentment al grup per evitar repetir-ne les idees i els remats. El bot guarda aquest historial a les propietats de l’script després de publicar la resposta a Telegram.
+
+Per a les recomanacions, el bot consulta la Viquipèdia amb el títol i pot passar al model les preferències i les fitxes que ha trobat. Sense clau, les consultes per títol encara poden retornar enllaços si s’han trobat pel·lícules relacionades. Les puntuacions, els plans, els aniversaris, l’àlbum i els cartells funcionen sense OpenRouter.
+
+El bot demana primer [Muse Ember 1.1 gratuït](https://openrouter.ai/meta/muse-ember-1.1:free) per a les tres ordres d’IA. Cada consulta té fins a tres minuts des que comença a processar-se. Si el model falla temporalment o retorna una resposta buida, el bot pot fer dos reintents amb altres rutes gratuïtes dins del temps que queda. L’espera a la cua i el lliurament a Telegram poden afegir temps.
 
 El token de Telegram, el grup vinculat i l’identificador del full es guarden a les propietats de l’script com a `TOKEN`, `GRUPO` i `LIBRO`. El menú de connexió se n’encarrega. Limita l’accés d’edició del full i del projecte a les persones que hagin de gestionar el bot, perquè els editors poden accedir a les propietats i a les dades.
 
