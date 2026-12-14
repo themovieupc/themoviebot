@@ -1,0 +1,194 @@
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+
+const codi = fs.readFileSync(path.join(__dirname, '..', 'Cumpleanos.gs'), 'utf8');
+
+function grup(mode) {
+  const config = {GRUPO: '-42', LIBRO: 'llibre', USUARIO_BOT: 'prova_bot', TOKEN: '17:prova',
+    OPENROUTER_API_KEY: 'prova', COMANDOS_DESDE: '1', RAPIDO_CLAVE: 'ruta'};
+  const props = {getProperty: k => config[k], getProperties: () => ({...config}),
+    setProperty: (k, v) => { config[k] = v; }, setProperties: v => Object.assign(config, v),
+    deleteProperty: k => { delete config[k]; }};
+  const files = [], consultes = [], enviats = [], avisos = [];
+  const full = {
+    getLastRow: () => files.length, getMaxRows: () => 1000, setFrozenRows() {}, setColumnWidth() {}, setColumnWidths() {},
+    getRange(fila, col, n, ample) {
+      return {
+        getDisplayValues: () => files.slice(fila - 1, fila - 1 + n).map(f => f.slice(col - 1, col - 1 + ample)),
+        setValues(v) { assert.equal(fila, 1); files[0] = Array.from(v[0]); },
+        setRichTextValues(v) { files[fila - 1] = Array.from(v[0], valor => valor.text); }
+      };
+    }
+  };
+  const nom = 'Missatges i queries al bot';
+  const llibre = {
+    getSheetByName: titol => titol === nom && files.length ? full : null,
+    insertSheet(titol) { assert.equal(titol, nom); return full; }
+  };
+  const ctx = vm.createContext({
+    PropertiesService: {getScriptProperties: () => props},
+    LockService: {getScriptLock: () => ({tryLock: () => true, waitLock() {}, releaseLock() {}})},
+    SpreadsheetApp: {openById: () => llibre, flush() {},
+      newRichTextValue: () => ({setText: text => ({build: () => ({text})})})},
+    Utilities: {DigestAlgorithm: {SHA_256: 'sha256'}, formatDate: d => d.toISOString(),
+      computeDigest: (alg, text) => crypto.createHash(alg).update(text).digest(),
+      base64EncodeWebSafe: resum => resum.toString('base64url')},
+    HtmlService: {createHtmlOutput: s => s}, console: {warn: (...args) => avisos.push(args)}
+  });
+  vm.runInContext(codi, ctx);
+  ctx.programarIA_ = () => true;
+  ctx.esActivador_ = () => true;
+  ctx.actualitzarFullVinculat_ = ctx.publicarVeritatDiaria_ = ctx.felicitarSiToca_ = () => {};
+  ctx.prepararVeritats_ = () => ({});
+  ctx.textosDeVeritats_ = () => [];
+  let actual, id = 100, resposta, fallar = false;
+  const bot = {id: 17, is_bot: true};
+  ctx.consultarModel_ = (_, instruccio, dades) => {
+    consultes.push(JSON.parse(JSON.stringify(dades)));
+    return resposta;
+  };
+  ctx.telegram_ = (_, metode, dades) => {
+    if (metode === 'getUpdates') return [actual];
+    assert.equal(metode, 'sendMessage');
+    if (fallar) { fallar = false; throw Error('Telegram temporalment inaccessible'); }
+    const publicat = {...dades, message_id: ++id, from: bot, chat: {id: -42}, is_topic_message: !!dades.message_thread_id};
+    enviats.push(publicat);
+    return publicat;
+  };
+  function lliurar() {
+    if (mode === 'consulta') ctx.llegirTelegram_(config, props);
+    else ctx.doPost({parameter: {tg: 'ruta'}, postData: {contents: JSON.stringify(actual)}});
+    ctx.processarCuaIA_();
+    return enviats.at(-1);
+  }
+  function dir(text, sortida, opcions = {}) {
+    actual = {update_id: ++id, message: {chat: {id: -42}, from: {id: 901}, message_id: id, date: id,
+      is_topic_message: true, message_thread_id: 7, text, ...opcions}};
+    resposta = sortida;
+    return lliurar();
+  }
+  return {ctx, config, dir, lliurar, files, consultes, enviats, avisos, bot, tall: () => { fallar = true; }};
+}
+
+for (const mode of ['webhook', 'consulta']) {
+  test('Conversa de tot el tema i resposta directa a un fil anterior en mode ' + mode, () => {
+    const {dir, consultes, files, avisos, lliurar, enviats} = grup(mode);
+    const primer = dir('/chat Què portem al sopar de Nadal?', 'La pipsa!');
+    assert.equal(primer.reply_parameters.message_id, 101);
+    assert.equal(primer.message_thread_id, 7);
+    assert.equal(files.length, 2);
+    assert.deepEqual(files[1].slice(2, 5), ['/chat Què portem al sopar de Nadal?', 'La pipsa!', 'chat']);
+    dir('/chat Qui porta el projector?', 'El duc jo.', {from: {id: 902}});
+    assert.equal(consultes[1].historial[0].resposta, 'La pipsa!');
+    assert.notEqual(consultes[1].historial[0].autor, 'qui pregunta ara');
+    dir('/chat Un altre tema', 'Resposta secreta', {message_thread_id: 8});
+    assert.deepEqual(consultes[2].historial, []);
+    const segon = dir('I quantes en comprem?', 'Dues.', {reply_to_message: primer});
+    assert.equal(consultes[3].pregunta, 'I quantes en comprem?');
+    assert.deepEqual(consultes[3].fil, [{autor: 'qui pregunta ara', consulta: files[1][2], resposta: 'La pipsa!'}]);
+    assert.deepEqual(consultes[3].historial.map(t => t.resposta), ['El duc jo.']);
+    assert.equal(files[4][2], 'I quantes en comprem?');
+    assert.equal(files[4][10], String(primer.message_id));
+    dir('/chat@prova_bot I de què?', 'De formatge.', {reply_to_message: segon, from: {id: 903}});
+    assert.deepEqual(consultes[4].fil.map(t => t.resposta), ['La pipsa!', 'Dues.']);
+    assert.doesNotMatch(JSON.stringify(consultes), /901|902|903|Resposta secreta|17:prova/);
+    lliurar();
+    assert.equal(consultes.length, 5);
+    assert.equal(enviats.length, 5);
+    assert.equal(files.length, 6);
+    assert.deepEqual(avisos, []);
+  });
+
+  test('Ignora converses alienes i manté les ordres explícites en mode ' + mode, () => {
+    const {dir, consultes, files, bot, avisos} = grup(mode);
+    const vell = {from: bot, chat: {id: -42}, message_id: 18, text: 'Una resposta antiga.'};
+    const privat = {...vell, from: {id: 45}, text: 'Missatge privat'};
+    dir('Missatge normal');
+    dir('Resposta entre persones', '', {reply_to_message: privat});
+    dir('Resposta a un altre bot', '', {reply_to_message: {...vell, from: {is_bot: true, id: 21}}});
+    dir('Resposta en un altre tema', '', {reply_to_message: {...vell, is_topic_message: true, message_thread_id: 8}});
+    dir('Resposta en un altre grup', '', {chat: {id: -43}, reply_to_message: vell});
+    dir('Bucle', '', {from: bot, reply_to_message: vell});
+    dir('/chat@un_altre_bot ep', '', {reply_to_message: vell});
+    assert.equal(files.length, 0);
+    dir('/saluda', '', {reply_to_message: vell});
+    assert.equal(consultes.length, 0);
+    assert.match(files[1][3], /Hola/);
+    dir('=I això?', '=És una prova.', {reply_to_message: vell});
+    assert.deepEqual(consultes[0].fil, [{resposta: vell.text}]);
+    assert.deepEqual(files[2].slice(2, 4), ['=I això?', '=És una prova.']);
+    dir('@Prova_Bot, hola', 'Hola!', {reply_to_message: privat});
+    assert.equal(consultes[1].pregunta, 'hola');
+    assert.equal(consultes[1].historial.length, 1);
+    assert.doesNotMatch(JSON.stringify([consultes, files]), /Missatge privat|Missatge normal/);
+    assert.deepEqual(avisos, []);
+  });
+}
+
+test('Un error de Telegram no afegeix torns ficticis ni repeteix la consulta en reintentar', () => {
+  const {ctx, dir, consultes, files, tall} = grup('webhook');
+  tall();
+  const pregunta = 'Test '.repeat(410);
+  assert.throws(() => dir('/chat ' + pregunta, 'Fet!'), /Telegram/);
+  assert.equal(files.length, 0);
+  ctx.processarCuaIA_();
+  assert.equal(consultes.length, 1);
+  assert.equal(files.length, 2);
+  assert.equal(files[1][2], '/chat ' + pregunta.trim());
+});
+
+for (const despres of [false, true]) {
+  test('Recupera un error del full ' + (despres ? 'després' : 'abans') + ' d’escriure sense duplicar res', () => {
+    const {ctx, config, dir, files, enviats, consultes} = grup('webhook');
+    const escriure = ctx.escriureRegistre_;
+    ctx.escriureRegistre_ = (...args) => {
+      if (despres) escriure(...args);
+      throw Error('Interrupció');
+    };
+    const pregunta = '/chat ' + '🎬'.repeat(1980);
+    dir(pregunta, 'Un cinefòrum ben llarg!');
+    assert.ok(Object.keys(config).some(k => k.startsWith('MISSATGE_PENDENT/')));
+    assert.ok(Object.values(config).every(valor => Buffer.byteLength(valor) <= 9000));
+    ctx.escriureRegistre_ = escriure;
+    ctx.leerComandos({});
+    ctx.leerComandos({});
+    assert.equal(files.length, 2);
+    assert.equal(files[1][2], pregunta);
+    assert.equal(enviats.length, 1);
+    assert.equal(consultes.length, 1);
+    assert.ok(!Object.keys(config).some(k => k.includes('MISSATGE_PENDENT/')));
+  });
+}
+
+test('Recupera un fil antic i coincidències rellevants encara que se superi el context', () => {
+  const {dir, files, consultes} = grup('consulta');
+  const antic = dir('/chat Sessió de cinema', 'El projector és a la sala.');
+  dir('/chat Crispetes', 'Són salades.');
+  for (let i = 0; i < 30; i++) dir('/chat Altres coses', 'A'.repeat(1500));
+  dir('També hi ha crispetes?', 'Sí!', {reply_to_message: antic});
+  const {fil, historial} = consultes.at(-1);
+  assert.equal(files.length, 34);
+  assert.equal(fil[0].resposta, antic.text);
+  assert.ok(historial.some(t => t.resposta === 'Són salades.'));
+  assert.ok(historial.length < 31);
+});
+
+test('En un grup sense temes, el generador comparteix la conversa del grup i ignora altres bots i grups', () => {
+  const {dir, files, consultes} = grup('consulta');
+  const general = {is_topic_message: false, message_thread_id: undefined};
+  const primer = dir('/chat Quan és el cinefòrum?', 'Divendres.', general);
+  const altreGrup = [...files[1]], altreBot = [...files[1]];
+  altreGrup[5] = '-77';
+  altreBot[6] = '21';
+  altreGrup[3] = altreBot[3] = 'Dada aliena';
+  files.push(altreGrup, altreBot);
+  dir('/generarveritat sobre aquest dia', 'El divendres ha demanat festa per assistir al cinefòrum.',
+    {...general, from: {id: 910}, message_thread_id: primer.message_id, reply_to_message: primer});
+  assert.equal(consultes[1].fil[0].resposta, 'Divendres.');
+  assert.deepEqual(consultes[1].historial, []);
+  assert.equal(files.at(-1)[7], '0');
+});

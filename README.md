@@ -54,8 +54,14 @@ Els camps entre claudàtors són opcionals. Quan escriguis una ordre, substituei
 | `/generarveritat [tema]` | Inventa una frase amb el to del grup. Recorda les últimes 12 bromes publicades entre tots els temes, encara que ningú les hagi guardades. Amb `/guardarveritat` pots afegir la del teu tema a la col·lecció de `/veritat`. |
 | `/guardarveritat` | Desa l’última veritat que el bot ha generat i publicat al mateix tema de Telegram. Així la pots recuperar amb `/veritat`. |
 | `/afegirmemoria text` | Desa una dada compartida per tots els temes del grup. Per exemple, `/afegirmemoria Les sessions dels dijous són a les 18 h.` La IA la tindrà en compte a `/chat` i `/generarveritat`. |
-| `/chat pregunta` | Et respon. De la conversa només llegeix el que escrius després de /chat en aquest missatge. No veu l’historial ni el missatge que cites. |
+| `/chat pregunta` | Recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, respon directament al missatge del bot sense repetir `/chat`. |
 | `/saluda` i `/guia` | El bot et saluda o mostra la guia d’ordres del grup. |
+
+### Com continuar una conversa
+
+Escriu `/chat Què portem al sopar de Nadal?`. Si el bot proposa pizza, prem **Respon** sobre aquella resposta i escriu `I quantes en comprem per a dotze?`. Una altra persona també pot continuar el fil, encara que entremig s’hagi parlat d’una altra cosa. Les respostes d’IA queden vinculades a la pregunta corresponent a Telegram.
+
+També pots començar un missatge amb `@ElTeuBot` si Telegram el lliura al bot. Una ordre explícita té prioritat. Per exemple, si respons amb `/capalalbum` a una foto del bot, la desa a l’àlbum. Els missatges entre membres del grup queden fora de l’historial del bot.
 
 ### Fotos i cartells
 
@@ -77,6 +83,7 @@ El bot prepara les pestanyes quan les necessita. Les llistes de frases i d’ani
 | **Calendari** | Graella per setmanes on es poden escriure plans sota la data. **Aniversaris → Obre el calendari** porta al mes en curs. Fes servir l’ID de Telegram per modificar els plans creats amb una ordre. |
 | **Veritats** | Una frase per fila, a partir d’A2, sota la capçalera `Veritat`. És el recull que utilitzen `/veritat`, `/fet` i els cartells sense text. |
 | **Memòria** | Es crea amb la primera ordre `/afegirmemoria`. La columna A identifica el grup i la B conté el text que s’ha escrit després de l’ordre. Per corregir una dada, edita el text de la columna B. Per oblidar-la, esborra la fila. |
+| **Missatges i queries al bot** | Registra les consultes directes i les ordres amb la resposta que Telegram ha confirmat, una fila per missatge enviat pel bot. Conté la data i hora de la consulta, un codi d’autor, els textos, l’ordre i els identificadors de grup, bot, tema i missatges que permeten reconstruir els fils. De les fotos només en desa el peu o la indicació `[Foto]`. |
 | **Veritats pendents** | Cua per a la publicació diària. Escriu una frase per fila a la columna A sota la capçalera. La columna B, `ID d’enviament`, la gestiona el bot. |
 | **ratejar pelis** | Tres columnes visibles, `Pel·lícula`, `Nom` i `Puntuació`. Si la persona tenia un nom d’usuari públic en puntuar, es desa com a nota de la cel·la del nom. |
 | **Fototeca** | Referències de les fotos desades, amb el grup, el bot, l’ID únic i l’ID de fitxer de Telegram. El bot les torna a enviar des de Telegram sense descarregar els arxius a Drive. |
@@ -88,7 +95,13 @@ A partir de les 12 h, hora de Barcelona, el bot pot publicar la primera veritat 
 
 Crea una clau pròpia a OpenRouter. A Apps Script, obre **Configuració del projecte → Propietats de l’script**, afegeix la propietat `OPENROUTER_API_KEY`, enganxa-hi la clau i desa-la. Prova `/chat quin nom posaries a un cinefòrum de terror?`. El codi demana rutes de preu zero per a l’entrada i la sortida. Els proveïdors gratuïts tenen límits de peticions i de disponibilitat. [Claus d’OpenRouter](https://openrouter.ai/settings/keys) · [Límits del servei](https://openrouter.ai/docs/api/reference/limits)
 
-Per a `/chat` i `/generarveritat`, OpenRouter rep el text que segueix l’ordre, una descripció de TheMovie, les frases de **Veritats** i les dades que el grup ha desat explícitament a **Memòria**. Amb `/generarveritat` rep també les bromes generades recentment al grup per evitar repetir-ne les idees i els remats. El bot guarda aquest historial a les propietats de l’script després de publicar la resposta a Telegram.
+Per a `/chat` i `/generarveritat`, OpenRouter rep la petició, una descripció de TheMovie, les frases de **Veritats**, les dades de **Memòria** i context de les converses amb la IA del mateix tema. Amb `/generarveritat` rep també les bromes generades recentment al grup per evitar repetir-ne les idees i els remats.
+
+La pestanya **Missatges i queries al bot** es crea automàticament. El registre comença amb la nova versió. Si respons a un missatge anterior del bot, pot aprofitar els primers 700 caràcters de la resposta que Telegram li adjunta. Si cites una altra persona, el text citat queda fora de la consulta.
+
+Tothom dins del tema comparteix el context. Als grups sense temes és comú a tot el grup. La IA prioritza el fil al qual respons, les converses recents i les anteriors amb paraules en comú amb la petició. El full conserva totes les files, però el bot limita el context de conversa a uns 24.000 caràcters per petició. Les ordres sense IA queden fora d’aquest context general. Si respons directament al resultat d’una ordre, el bot pot fer servir la resposta citada. El bot distingeix els participants sense passar els seus identificadors de Telegram al model.
+
+Aviseu el grup que es desen les consultes. Si voleu retirar un intercanvi de l’historial, esborreu-ne les files al full privat. Esborrar un missatge a Telegram no n’elimina la còpia del full. Les dades desades amb `/afegirmemoria` i les veritats es gestionen a les seves pestanyes respectives.
 
 Per a les recomanacions, el bot consulta la Viquipèdia amb el títol i pot passar al model les preferències i les fitxes que ha trobat. Sense clau, les consultes per títol encara poden retornar enllaços si s’han trobat pel·lícules relacionades. Les puntuacions, els plans, els aniversaris, l’àlbum i els cartells funcionen sense OpenRouter.
 
