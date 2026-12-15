@@ -117,6 +117,8 @@ A partir de les 12 h, hora de Barcelona, el bot pot publicar la primera veritat 
 
 El fitxer porta **`const IA_ACTIVA = false;`** al principi. Mentre valgui `false`, el bot ignora qualsevol clau d’OpenRouter que hi hagi al projecte. No cal esborrar-la ni tocar el full. Pots comprovar el mode amb `/guia`.
 
+En mode local, el bot processa `/chat`, les respostes directes al bot i `/generarveritat` tan bon punt rep el missatge. Amb les respostes ràpides ho fa dins del mateix webhook. Amb la consulta periòdica cal esperar que Apps Script reculli el missatge. En tots dos casos, `/recomanarpelis` continua en segon pla perquè la descàrrega del catàleg pot trigar.
+
 * **Xat.** El bot interpreta preguntes habituals amb regles, busca paraules a **Memòria** i **Veritats** i fa servir el fil citat per entendre les rèpliques. Sap proposar plats, calcular racions, resoldre operacions senzilles i seguir les bromes de la colla. Amb el mateix text, dades i context respon igual. Les preguntes obertes sobre temes desconeguts poden rebre una resposta genèrica.
 * **Veritats.** L’ordre combina motius del full amb 60 escenes pròpies i 42 situacions que es poden adaptar a cadascun dels protagonistes. El tema, el contingut actual dels fulls i el nombre de publicacions determinen el resultat. El bot comprova els remats recents i avança el torn quan Telegram confirma la publicació. Les dades que afegiu al full s’aprofiten a la consulta següent.
 * **Cinema.** El bot només descarrega fitxers numerats del [catàleg](./cataleg/) amb una comprovació SHA256. Els textos de les consultes, els missatges del grup i el contingut del full no s’envien a GitHub.

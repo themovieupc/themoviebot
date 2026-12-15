@@ -806,8 +806,7 @@ function doPost(e) {
           pendiente.mensaje.foto = fotoDelMissatge_(m, comanda === 'treudelalbum');
         }
         const desat = guardarPendiente_(clave, pendiente, props);
-        // Les consultes al model poden durar més que el termini de resposta del webhook.
-        if (ORDRES_IA.includes(comanda)) {
+        if (requereixCua_(comanda, config)) {
           programarIA_(props, false);
         } else {
           try {
@@ -988,10 +987,20 @@ function llegirTelegram_(config, props) {
 const MAX_IA_SIMULTANIES = 3;
 const TEMPS_CONSULTA_IA = 3 * 60 * 1000;
 
+function modelActiu_(config) {
+  return IA_ACTIVA && !!config.OPENROUTER_API_KEY;
+}
+
+function requereixCua_(ordre, config) {
+  // Les descàrregues del catàleg poden ser lentes fins i tot sense IA.
+  return ordre === 'recomanarpelis' || (ORDRES_IA.includes(ordre) && modelActiu_(config));
+}
+
 function esPendentIA_(pendent, config) {
   if (pendent.bot !== config.USUARIO_BOT || !esMensajeDelGrupo_(pendent.mensaje, config)) return false;
   const ordre = ordreDelGrup_(pendent.mensaje.text);
-  return ordre && (!ordre[2] || ordre[2].toLowerCase() === config.USUARIO_BOT) && ORDRES_IA.includes(COMANDES[ordre[1].toLowerCase()]);
+  return ordre && (!ordre[2] || ordre[2].toLowerCase() === config.USUARIO_BOT) &&
+    requereixCua_(COMANDES[ordre[1].toLowerCase()], config);
 }
 
 function feinesIA_(config) {
@@ -1049,7 +1058,7 @@ function processarCuaIA_(event, inici = Date.now()) {
       ordre = COMANDES[parts[1].toLowerCase()];
       argument = parts[3] || '';
       resultat = config['RESPOSTA_IA_' + config.USUARIO_BOT + '_' + feina.pendent.id];
-      if (resultat && !IA_ACTIVA) {
+      if (resultat && !modelActiu_(config)) {
         const anterior = JSON.parse(resultat);
         if (!anterior.local && !anterior.publicada) resultat = null;
       }
@@ -1284,19 +1293,26 @@ function responderComando_(mensaje, config, props, id) {
       respuesta.text = guardarVeritatGenerada_(partes[3], ultimaGenerada, config, props, id);
     }
     else if (ORDRES_IA.includes(comando)) {
-      const resultat = JSON.parse(props.getProperty(clauRespostaIA) || 'null');
+      let resultat = JSON.parse(props.getProperty(clauRespostaIA) || 'null');
+      if (resultat?.publicada) return;
+      if (!requereixCua_(comando, config) && !resultat?.local) {
+        // En un mateix lot de Telegram, el torn pot haver canviat des de la primera ordre.
+        const actual = comando === 'generarveritat' ? props.getProperties() : config;
+        resultat = calcularRespostaIA_(comando, partes[3] || '', actual, mensaje);
+        props.setProperty(clauRespostaIA, JSON.stringify(resultat));
+        if (resultat.generada) memoriaGenerada = memoriaDeVeritats_(actual);
+      }
       if (!resultat) throw new Error('Falta processar la consulta d’IA.');
-      if (resultat.publicada) return;
       respuesta.text = resultat.text;
       if (resultat.generada) {
         // Altres respostes es poden haver publicat mentre el model treballava fora del bloqueig.
-        memoriaGenerada = memoriaDeVeritats_(props.getProperties());
+        if (!memoriaGenerada) memoriaGenerada = memoriaDeVeritats_(props.getProperties());
         const tema = partes[3] || '';
         if (veritatRepetida_(respuesta.text, memoriaGenerada.textos, tema)) {
           const desades = textosDeVeritats_(prepararVeritats_(SpreadsheetApp.openById(config.LIBRO)));
-          respuesta.text = IA_ACTIVA ? veritatDeReserva_(tema, desades, memoriaGenerada.textos) :
-            veritatLocal_(tema, desades, [], {}, memoriaGenerada);
-          props.setProperty(clauRespostaIA, JSON.stringify({text: respuesta.text, generada: true, local: !IA_ACTIVA}));
+          respuesta.text = resultat.local ? veritatLocal_(tema, desades, [], {}, memoriaGenerada) :
+            veritatDeReserva_(tema, desades, memoriaGenerada.textos);
+          props.setProperty(clauRespostaIA, JSON.stringify({...resultat, text: respuesta.text}));
         }
       }
     }
@@ -2412,8 +2428,8 @@ function calcularRespostaIA_(ordre, argument, config, missatge) {
   if (missatge?.xatImplicit && /^@(\w+)(?=[\s,:]|$)/.exec(argument)?.[1].toLowerCase() === config.USUARIO_BOT) {
     argument = argument.replace(/^@\w+[:,]?\s*/, '');
   }
-  if (ordre === 'chat' && !argument.trim()) return {text: 'Què em vols preguntar? Escriu /chat i la teva pregunta.'};
-  const model = IA_ACTIVA && !!config.OPENROUTER_API_KEY;
+  const model = modelActiu_(config);
+  if (ordre === 'chat' && !argument.trim()) return {text: 'Què em vols preguntar? Escriu /chat i la teva pregunta.', local: !model};
   const fins = Date.now() + TEMPS_CONSULTA_IA;
   let resposta;
   try {
@@ -2430,14 +2446,15 @@ function calcularRespostaIA_(ordre, argument, config, missatge) {
       if (!resposta || resposta.startsWith('No he pogut verificar')) resposta = sortejarCataleg_(argument);
     } else {
       const llibre = SpreadsheetApp.openById(config.LIBRO);
-      const lock = LockService.getScriptLock();
-      lock.waitLock(20000);
+      // El gestor de les ordres locals ja té el bloqueig fins que acaba l’enviament.
+      const lock = model ? LockService.getScriptLock() : null;
+      lock?.waitLock(20000);
       let veritats, memoria;
       try {
         veritats = textosDeVeritats_(prepararVeritats_(llibre)).filter(Boolean);
         memoria = llegirMemoria_(llibre.getSheetByName('Memòria'), config.GRUPO);
       } finally {
-        lock.releaseLock();
+        lock?.releaseLock();
       }
       let conversa;
       try {
@@ -2460,7 +2477,7 @@ function calcularRespostaIA_(ordre, argument, config, missatge) {
     }
   } catch (error) {
     if (!(error instanceof ErrorIA) && !(error instanceof ErrorDePestanya)) throw error;
-    return {text: error.message};
+    return {text: error.message, local: !model};
   }
   return {text: Array.from(resposta).slice(0, 2000).join(''), generada: ordre === 'generarveritat', local: !model};
 }

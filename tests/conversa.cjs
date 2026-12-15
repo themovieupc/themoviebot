@@ -7,13 +7,19 @@ const test = require('node:test');
 
 const codi = fs.readFileSync(path.join(__dirname, '..', 'Cumpleanos.gs'), 'utf8');
 
-function grup(mode, ambIA = true) {
+function grup(mode, ambIA = true, executarCua = ambIA) {
   const config = {GRUPO: '-42', LIBRO: 'llibre', USUARIO_BOT: 'prova_bot', TOKEN: '17:prova',
     OPENROUTER_API_KEY: 'prova', COMANDOS_DESDE: '1', RAPIDO_CLAVE: 'ruta'};
   const props = {getProperty: k => config[k], getProperties: () => ({...config}),
     setProperty: (k, v) => { config[k] = v; }, setProperties: v => Object.assign(config, v),
     deleteProperty: k => { delete config[k]; }};
-  const files = [], consultes = [], enviats = [], avisos = [];
+  const files = [], consultes = [], enviats = [], avisos = [], activadors = [];
+  let ocupat = false;
+  const lock = {
+    waitLock() { assert.equal(ocupat, false); ocupat = true; },
+    tryLock() { this.waitLock(); return true; },
+    releaseLock() { assert.equal(ocupat, true); ocupat = false; }
+  };
   const full = {
     getLastRow: () => files.length, getMaxRows: () => 1000, setFrozenRows() {}, setColumnWidth() {}, setColumnWidths() {},
     getRange(fila, col, n, ample) {
@@ -31,7 +37,10 @@ function grup(mode, ambIA = true) {
   };
   const ctx = vm.createContext({
     PropertiesService: {getScriptProperties: () => props},
-    LockService: {getScriptLock: () => ({tryLock: () => true, waitLock() {}, releaseLock() {}})},
+    LockService: {getScriptLock: () => lock},
+    ScriptApp: {getProjectTriggers: () => [], newTrigger: nom => ({
+      timeBased() { return this; }, after() { return this; }, create() { activadors.push(nom); }
+    })},
     SpreadsheetApp: {openById: () => llibre, flush() {},
       newRichTextValue: () => ({setText: text => ({build: () => ({text})})})},
     Utilities: {DigestAlgorithm: {SHA_256: 'sha256'}, formatDate: d => d.toISOString(),
@@ -40,7 +49,6 @@ function grup(mode, ambIA = true) {
     HtmlService: {createHtmlOutput: s => s}, console: {warn: (...args) => avisos.push(args)}
   });
   vm.runInContext(ambIA ? codi.replace('const IA_ACTIVA = false;', 'const IA_ACTIVA = true;') : codi, ctx);
-  ctx.programarIA_ = () => true;
   ctx.esActivador_ = () => true;
   ctx.actualitzarFullVinculat_ = ctx.publicarVeritatDiaria_ = ctx.felicitarSiToca_ = () => {};
   ctx.prepararVeritats_ = () => ({});
@@ -60,9 +68,9 @@ function grup(mode, ambIA = true) {
     return publicat;
   };
   function lliurar() {
-    if (mode === 'consulta') ctx.llegirTelegram_(config, props);
+    if (mode === 'consulta') ctx.llegirTelegram_({...config}, props);
     else ctx.doPost({parameter: {tg: 'ruta'}, postData: {contents: JSON.stringify(actual)}});
-    ctx.processarCuaIA_();
+    if (executarCua) ctx.processarCuaIA_();
     return enviats.at(-1);
   }
   function dir(text, sortida, opcions = {}) {
@@ -71,12 +79,12 @@ function grup(mode, ambIA = true) {
     resposta = sortida;
     return lliurar();
   }
-  return {ctx, config, dir, lliurar, files, consultes, enviats, avisos, bot, tall: () => { fallar = true; }};
+  return {ctx, config, dir, lliurar, files, consultes, enviats, avisos, activadors, bot, tall: () => { fallar = true; }};
 }
 
 for (const mode of ['webhook', 'consulta']) {
   test('Mode local, respostes directes i desament del torn en mode ' + mode, () => {
-    const {ctx, config, dir, files, consultes, enviats} = grup(mode, false);
+    const {ctx, config, dir, files, consultes, enviats, activadors, lliurar} = grup(mode, false);
     vm.runInContext('Math.random = () => { throw Error("No s’espera atzar"); }', ctx);
     config.RESPOSTA_IA_prova_bot_101 = JSON.stringify({text: 'Resposta del model anterior'});
     const missatge = dir('/chat Qui té el pal de la DEFIB?', '');
@@ -87,12 +95,27 @@ for (const mode of ['webhook', 'consulta']) {
     assert.match(broma.text, /HDMI/);
     assert.equal(files[3][3], broma.text);
     assert.equal(config['ULTIMA_GENERADA/prova_bot/llibre/-42/7'], broma.text);
+    lliurar();
     const desades = [];
     ctx.gestionarVerdad_ = (_, text) => { desades.push(text); return 'Veritat desada!'; };
     dir('/guardarveritat', '');
     assert.deepEqual(desades, [broma.text]);
     assert.equal(enviats.length, 4);
     assert.equal(consultes.length, 0);
+    assert.deepEqual(activadors, []);
+    assert.ok(!Object.keys(config).some(k => /^(TG_PENDIENTE_|RESPOSTA_IA_)/.test(k)));
+  });
+
+  test('Amb IA activa, el model només treballa a la cua en mode ' + mode, () => {
+    const {ctx, config, dir, consultes, enviats, activadors} = grup(mode, true, false);
+    dir('/chat Hola', 'Bon dia!');
+    assert.equal(enviats.length, 0);
+    assert.equal(consultes.length, 0);
+    assert.equal(ctx.feinesIA_(config).length, 1);
+    assert.deepEqual(activadors, mode === 'webhook' ? ['processarCuaIA_'] : []);
+    ctx.processarCuaIA_();
+    assert.equal(enviats[0].text, 'Bon dia!');
+    assert.equal(consultes.length, 1);
   });
 
   test('Conversa de tot el tema i resposta directa a un fil anterior en mode ' + mode, () => {
@@ -148,6 +171,58 @@ for (const mode of ['webhook', 'consulta']) {
     assert.deepEqual(avisos, []);
   });
 }
+
+test('Sense clau, dues veritats del mateix lot avancen el torn dins la consulta periòdica', () => {
+  const {ctx, config, enviats, activadors, consultes} = grup('consulta');
+  delete config.OPENROUTER_API_KEY;
+  delete config.RAPIDO_CLAVE;
+  const telegram = ctx.telegram_;
+  ctx.telegram_ = (token, metode, dades) => metode === 'getUpdates'
+    ? [11, 12].map(id => ({update_id: id, message: {chat: {id: -42}, message_id: id, date: id,
+      from: {id: 901}, text: '/generarveritat HDMI'}}))
+    : telegram(token, metode, dades);
+  const torns = [];
+  const generar = ctx.veritatLocal_;
+  ctx.veritatLocal_ = (...args) => { torns.push(args[4].torn); return generar(...args); };
+  ctx.leerComandos({});
+  assert.deepEqual(torns, [0, 1]);
+  assert.equal(enviats.length, 2);
+  assert.notEqual(enviats[0].text, enviats[1].text);
+  assert.deepEqual(activadors, []);
+  assert.deepEqual(consultes, []);
+});
+
+test('Un reintent local recupera la resposta sense tornar-la a calcular ni activar la cua', () => {
+  const {ctx, config, dir, lliurar, enviats, activadors, files, tall} = grup('webhook', false);
+  const calcular = ctx.calcularRespostaIA_;
+  let calculs = 0;
+  ctx.calcularRespostaIA_ = (...args) => { calculs++; return calcular(...args); };
+  tall();
+  dir('/generarveritat HDMI');
+  const pendent = JSON.parse(config.RESPOSTA_IA_prova_bot_101);
+  assert.ok(pendent.local);
+  assert.equal(enviats.length, 0);
+  assert.equal(files.length, 0);
+  ctx.leerComandos({});
+  lliurar();
+  assert.equal(calculs, 1);
+  assert.equal(enviats.length, 1);
+  assert.equal(files[1][3], pendent.text);
+  assert.equal(config['ULTIMA_GENERADA/prova_bot/llibre/-42/7'], pendent.text);
+  assert.deepEqual(activadors, []);
+});
+
+test('El catàleg en segon pla no reté el xat local', () => {
+  const {ctx, dir, enviats, activadors} = grup('webhook', false);
+  ctx.sortejarCataleg_ = () => 'Alien';
+  dir('/recomanarpelis genere:terror');
+  assert.equal(enviats.length, 0);
+  dir('@prova_bot, quant fa 3 + 5?');
+  assert.match(enviats[0].text, /8/);
+  assert.deepEqual(activadors, ['processarCuaIA_']);
+  ctx.processarCuaIA_();
+  assert.equal(enviats[1].text, 'Alien');
+});
 
 test('Un error de Telegram no afegeix torns ficticis ni repeteix la consulta en reintentar', () => {
   const {ctx, dir, consultes, files, tall} = grup('webhook');
