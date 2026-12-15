@@ -48,7 +48,7 @@ const GUIA_DEL_BOT = [
     '/generarveritat [tema] — inventa una veritat nova a partir de les bromes del grup.\n' +
     '/guardarveritat — desa l’última veritat generada en aquest tema.\n' +
     '/afegirmemoria text — desa una dada del grup perquè /chat i /generarveritat la tinguin en compte.\n' +
-    '/chat pregunta — recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, respon directament al bot sense escriure /chat.\n' +
+    '/chat pregunta — recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, cita la resposta i comença el missatge amb /chat o amb una menció al bot.\n' +
     'El full desa les consultes al bot i les seves respostes. Els altres missatges del grup queden fora de l’historial.\n' +
     (IA_ACTIVA ? 'IA activa. Les consultes poden enviar-se a OpenRouter.' : 'IA desactivada. El xat i les veritats es generen al mateix script.'),
   '🎥 Cinema\n' +
@@ -480,7 +480,7 @@ function actualitzarFullVinculat_(props, config) {
   if (config.LLIBRE_VERITATS_PENDENTS !== config.LIBRO) {
     prepararPendents_(SpreadsheetApp.openById(config.LIBRO), props);
   }
-  const versio = 'ordres-21/' + config.GRUPO + '/' + config.USUARIO_BOT;
+  const versio = 'ordres-22/' + config.GRUPO + '/' + config.USUARIO_BOT;
   const periode = config.LIBRO + '/' + Utilities.formatDate(new Date(), ZONA, 'yyyy-MM');
   if (config.CALENDARI_MES === periode && config.VERSIO_ORDRES === versio) return;
   const llibre = SpreadsheetApp.openById(config.LIBRO);
@@ -635,7 +635,7 @@ function instalarComandos_(token, grupo, usuario, props, libro) {
       {command: 'generarveritat', description: 'Inventa una veritat de TheMovie, amb un tema opcional'},
       {command: 'guardarveritat', description: 'Desa l’última veritat generada en aquest tema'},
       {command: 'afegirmemoria', description: 'Desa una dada del grup per a /chat i /generarveritat'},
-      {command: 'chat', description: 'Pregunta al bot o respon-li directament. Recorda les converses del tema'},
+      {command: 'chat', description: 'Pregunta al bot. Fes servir /chat també quan citis una resposta seva'},
       {command: 'recomanarpelis', description: 'Sorteja tres pel·lícules, amb títol o filtres opcionals'},
       {command: 'saluda', description: 'Saluda el grup'},
       {command: 'tria', description: 'Tria a l’atzar entre opcions numerades: /tria 1. Shrek 2. Alien'},
@@ -1098,15 +1098,14 @@ function missatgeAmbOrdre_(m, config) {
     return ordre && COMANDES[ordre[1].toLowerCase()] === 'afegirimatge' ? {...m, text: m.caption} : null;
   }
   const text = m.text.trim();
+  // La cita aporta context. Només una menció inicial converteix text lliure en /chat.
+  const mencio = /^@(\w+)(?=[\s,:]|$)/.exec(text);
+  const xatImplicit = !!mencio && mencio[1].toLowerCase() === config.USUARIO_BOT;
+  if (m.from?.is_bot || (!xatImplicit && !text.startsWith('/'))) return m;
   const citat = m.reply_to_message;
   const esResposta = citat?.from?.is_bot && String(citat.from.id) === compteDelBot_(config) &&
     citat.chat?.id === m.chat.id && citat.message_id > 0 && !citat.forum_topic_created &&
     (!citat.is_topic_message || citat.message_thread_id === m.message_thread_id);
-  const mencio = /^@(\w+)(?=[\s,:]|$)/.exec(text);
-  const directe = esResposta || (mencio && mencio[1].toLowerCase() === config.USUARIO_BOT);
-  if (!directe || !text || m.from?.is_bot) return m;
-  // Les ordres explícites, incloses les adreçades a altres bots, conserven el seu significat.
-  const xatImplicit = !text.startsWith('/') && !ordreDelGrup_(text);
   // El fragment permet reprendre també una resposta anterior a la instal·lació de l’historial.
   const citaBot = esResposta ? {id: citat.message_id,
     text: Array.from(citat.text || citat.caption || '').slice(0, 700).join('')} : undefined;
@@ -2188,7 +2187,7 @@ const REPLIQUES_LOCALS = [
   ]],
   [/^((bot(inho)?|jarvis)[, ]+)?(stop|prou|calla|silenci|para ja)\b/, ['🤐', 'D’acord. Em quedo als crèdits.']],
   [/per que (?:em )?(?:parl|contest|respon)|pq em parl|com funcion(?:a|es) (?:el |aquest )?bot/, [
-    'Si respons directament a un missatge meu, entenc que em parles. També em pots cridar amb /chat. A la resta del grup el deixo xerrar tranquil.'
+    'Escriu /chat o menciona’m al principi del missatge. Si només em cites, em quedo a la butaca.'
   ]],
   [/que (?:saps|pots) fer|com et faig servir|ordres del bot|^ajuda\b/, [
     'Tinc cine, safareig i feina de secretaria. /recomanarpelis per al cine, /generarveritat per al safareig i /guia per llegir la lletra petita.'

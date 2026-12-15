@@ -76,12 +76,12 @@ El sorteig tria blocs a l’atzar i afavoreix les obres amb més enllaços entre
 | `/generarveritat [tema]` | Inventa una frase amb el to del grup. Recorda les últimes 12 bromes publicades entre tots els temes, encara que ningú les hagi guardades. Amb `/guardarveritat` pots afegir la del teu tema a la col·lecció de `/veritat`. |
 | `/guardarveritat` | Desa l’última veritat que el bot ha generat i publicat al mateix tema de Telegram. Així la pots recuperar amb `/veritat`. |
 | `/afegirmemoria text` | Desa una dada compartida per tots els temes del grup. Per exemple, `/afegirmemoria Les sessions dels dijous són a les 18 h.` El bot la tindrà en compte a `/chat` i `/generarveritat`. |
-| `/chat pregunta` | Recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, respon directament al missatge del bot sense repetir `/chat`. |
+| `/chat pregunta` | Recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, cita una resposta del bot i escriu `/chat` seguit de la pregunta. |
 | `/saluda` i `/guia` | El bot et saluda o mostra la guia d’ordres del grup. |
 
 ### Com continuar una conversa
 
-Escriu `/chat Què portem al sopar de Nadal?`. Si el bot proposa pizza, prem **Respon** sobre aquella resposta i escriu `I quantes en comprem per a 12?`. Una altra persona també pot continuar el fil, encara que entremig s’hagi parlat d’una altra cosa. Les respostes queden vinculades a la pregunta corresponent a Telegram.
+Escriu `/chat Què portem al sopar de Nadal?`. Si el bot proposa pizza, prem **Respon** sobre aquella resposta i escriu `/chat I quantes en comprem per a 12?`. Una altra persona també pot continuar el fil. Si només escrius `I quantes en comprem per a 12?` com a resposta, el bot es queda en silenci i el missatge queda fora del seu historial.
 
 També pots començar un missatge amb `@ElTeuBot` si Telegram el lliura al bot. Una ordre explícita té prioritat. Per exemple, si respons amb `/capalalbum` a una foto del bot, la desa a l’àlbum. Els missatges entre membres del grup queden fora de l’historial del bot.
 
@@ -117,7 +117,7 @@ A partir de les 12 h, hora de Barcelona, el bot pot publicar la primera veritat 
 
 El fitxer porta **`const IA_ACTIVA = false;`** al principi. Mentre valgui `false`, el bot ignora qualsevol clau d’OpenRouter que hi hagi al projecte. No cal esborrar-la ni tocar el full. Pots comprovar el mode amb `/guia`.
 
-En mode local, el bot processa `/chat`, les respostes directes al bot i `/generarveritat` tan bon punt rep el missatge. Amb les respostes ràpides ho fa dins del mateix webhook. Amb la consulta periòdica cal esperar que Apps Script reculli el missatge. En tots dos casos, `/recomanarpelis` continua en segon pla perquè la descàrrega del catàleg pot trigar.
+En mode local, el bot processa `/chat`, les mencions a l’inici del missatge i `/generarveritat` tan bon punt rep el missatge. Amb les respostes ràpides ho fa dins del mateix webhook. Amb la consulta periòdica cal esperar que Apps Script reculli el missatge. En tots dos casos, `/recomanarpelis` continua en segon pla perquè la descàrrega del catàleg pot trigar.
 
 * **Xat.** El bot interpreta preguntes habituals amb regles, busca paraules a **Memòria** i **Veritats** i fa servir el fil citat per entendre les rèpliques. Sap proposar plats, calcular racions, resoldre operacions senzilles i seguir les bromes de la colla. Amb el mateix text, dades i context respon igual. Les preguntes obertes sobre temes desconeguts poden rebre una resposta genèrica.
 * **Veritats.** L’ordre combina motius del full amb 60 escenes pròpies i 42 situacions que es poden adaptar a cadascun dels protagonistes. El tema, el contingut actual dels fulls i el nombre de publicacions determinen el resultat. El bot comprova els remats recents i avança el torn quan Telegram confirma la publicació. Les dades que afegiu al full s’aprofiten a la consulta següent.
@@ -139,9 +139,9 @@ Crea una clau pròpia a OpenRouter. A Apps Script, obre **Configuració del proj
 
 **Amb la IA activa**, per a `/chat` i `/generarveritat`, OpenRouter rep la petició, una descripció de TheMovie, les frases de **Veritats**, les dades de **Memòria** i context de converses del mateix tema, incloses les registrades en mode local. Amb `/generarveritat` rep també les bromes generades recentment al grup per evitar repetir-ne les idees i els remats. Aviseu el grup abans d’activar aquesta opció.
 
-La pestanya **Missatges i queries al bot** es crea automàticament. El registre comença amb la nova versió. Si respons a un missatge anterior del bot, pot aprofitar els primers 700 caràcters de la resposta que Telegram li adjunta. Si cites una altra persona, el text citat queda fora de la consulta.
+La pestanya **Missatges i queries al bot** es crea automàticament. Si fas una consulta explícita i cites un missatge anterior del bot, pot aprofitar els primers 700 caràcters de la resposta que Telegram li adjunta. Si cites una altra persona, el text citat queda fora de la consulta.
 
-Tothom dins del tema comparteix el context. Als grups sense temes és comú a tot el grup. El bot prioritza el fil al qual respons, les converses recents i les anteriors amb paraules en comú amb la petició. El full conserva totes les files i el context de conversa admet uns 24.000 caràcters per petició. El context general prové de `/chat`, `/generarveritat` i `/recomanarpelis`. Si respons directament al resultat d’una ordre, el bot pot fer servir la resposta citada.
+Tothom dins del tema comparteix el context. Als grups sense temes és comú a tot el grup. El bot prioritza el fil citat a la consulta, les converses recents i les anteriors amb paraules en comú amb la petició. El full conserva totes les files i el context de conversa admet uns 24.000 caràcters per petició. El context general prové de `/chat`, `/generarveritat` i `/recomanarpelis`.
 
 Aviseu el grup que es desen les consultes. Si voleu retirar un intercanvi de l’historial, esborreu-ne les files al full privat. Esborrar un missatge a Telegram no n’elimina la còpia del full. Les dades desades amb `/afegirmemoria` i les veritats es gestionen a les seves pestanyes respectives.
 

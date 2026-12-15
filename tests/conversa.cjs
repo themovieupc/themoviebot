@@ -83,13 +83,29 @@ function grup(mode, ambIA = true, executarCua = ambIA) {
 }
 
 for (const mode of ['webhook', 'consulta']) {
-  test('Mode local, respostes directes i desament del torn en mode ' + mode, () => {
+  for (const ambIA of [false, true]) {
+    test('Citar el bot sense cridar-lo queda fora del xat i de l’historial en mode ' + mode +
+      (ambIA ? ' amb IA' : ' sense IA'), () => {
+      const {dir, bot, config, enviats, consultes, activadors, files} = grup(mode, ambIA);
+      const citat = {from: bot, chat: {id: -42}, message_id: 18, is_topic_message: true,
+        message_thread_id: 7, text: 'Una resposta del bot.'};
+      dir('I quantes en comprem?', 'No ha de contestar', {reply_to_message: citat});
+      dir('@altre_bot, hola', 'No ha de contestar', {reply_to_message: citat});
+      assert.deepEqual(enviats, []);
+      assert.deepEqual(consultes, []);
+      assert.deepEqual(activadors, []);
+      assert.deepEqual(files, []);
+      assert.ok(!Object.keys(config).some(k => k.startsWith('TG_PENDIENTE_')));
+    });
+  }
+
+  test('Mode local, /chat amb cita i desament del torn en mode ' + mode, () => {
     const {ctx, config, dir, files, consultes, enviats, activadors, lliurar} = grup(mode, false);
     vm.runInContext('Math.random = () => { throw Error("No s’espera atzar"); }', ctx);
     config.RESPOSTA_IA_prova_bot_101 = JSON.stringify({text: 'Resposta del model anterior'});
     const missatge = dir('/chat Qui té el pal de la DEFIB?', '');
     assert.doesNotMatch(missatge.text, /model anterior/);
-    const resposta = dir('Botinho, quantes pizzes per a 12?', '', {reply_to_message: missatge});
+    const resposta = dir('/chat Botinho, quantes pizzes per a 12?', '', {reply_to_message: missatge});
     assert.match(resposta.text, /5\./);
     const broma = dir('/generarveritat HDMI', '');
     assert.match(broma.text, /HDMI/);
@@ -118,7 +134,7 @@ for (const mode of ['webhook', 'consulta']) {
     assert.equal(consultes.length, 1);
   });
 
-  test('Conversa de tot el tema i resposta directa a un fil anterior en mode ' + mode, () => {
+  test('Conversa de tot el tema i /chat en un fil anterior en mode ' + mode, () => {
     const {dir, consultes, files, avisos, lliurar, enviats} = grup(mode);
     const primer = dir('/chat Què portem al sopar de Nadal?', 'La pipsa!');
     assert.equal(primer.reply_parameters.message_id, 101);
@@ -130,11 +146,11 @@ for (const mode of ['webhook', 'consulta']) {
     assert.notEqual(consultes[1].historial[0].autor, 'qui pregunta ara');
     dir('/chat Un altre tema', 'Resposta secreta', {message_thread_id: 8});
     assert.deepEqual(consultes[2].historial, []);
-    const segon = dir('I quantes en comprem?', 'Dues.', {reply_to_message: primer});
+    const segon = dir('/chat I quantes en comprem?', 'Dues.', {reply_to_message: primer});
     assert.equal(consultes[3].pregunta, 'I quantes en comprem?');
     assert.deepEqual(consultes[3].fil, [{autor: 'qui pregunta ara', consulta: files[1][2], resposta: 'La pipsa!'}]);
     assert.deepEqual(consultes[3].historial.map(t => t.resposta), ['El duc jo.']);
-    assert.equal(files[4][2], 'I quantes en comprem?');
+    assert.equal(files[4][2], '/chat I quantes en comprem?');
     assert.equal(files[4][10], String(primer.message_id));
     dir('/chat@prova_bot I de què?', 'De formatge.', {reply_to_message: segon, from: {id: 903}});
     assert.deepEqual(consultes[4].fil.map(t => t.resposta), ['La pipsa!', 'Dues.']);
@@ -161,9 +177,10 @@ for (const mode of ['webhook', 'consulta']) {
     dir('/saluda', '', {reply_to_message: vell});
     assert.equal(consultes.length, 0);
     assert.match(files[1][3], /Hola/);
-    dir('=I això?', '=És una prova.', {reply_to_message: vell});
+    dir('@prova_bot I això?', '=És una prova.', {reply_to_message: vell});
+    assert.equal(consultes[0].pregunta, 'I això?');
     assert.deepEqual(consultes[0].fil, [{resposta: vell.text}]);
-    assert.deepEqual(files[2].slice(2, 4), ['=I això?', '=És una prova.']);
+    assert.deepEqual(files[2].slice(2, 4), ['@prova_bot I això?', '=És una prova.']);
     dir('@Prova_Bot, hola', 'Hola!', {reply_to_message: privat});
     assert.equal(consultes[1].pregunta, 'hola');
     assert.equal(consultes[1].historial.length, 1);
@@ -264,7 +281,7 @@ test('Recupera un fil antic i coincidències rellevants encara que se superi el 
   const antic = dir('/chat Sessió de cinema', 'El projector és a la sala.');
   dir('/chat Crispetes', 'Són salades.');
   for (let i = 0; i < 30; i++) dir('/chat Altres coses', 'A'.repeat(1500));
-  dir('També hi ha crispetes?', 'Sí!', {reply_to_message: antic});
+  dir('/chat També hi ha crispetes?', 'Sí!', {reply_to_message: antic});
   const {fil, historial} = consultes.at(-1);
   assert.equal(files.length, 34);
   assert.equal(fil[0].resposta, antic.text);
