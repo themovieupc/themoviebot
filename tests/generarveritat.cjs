@@ -17,7 +17,7 @@ function grup() {
     deleteProperty: k => { delete config[k]; }};
   const ctx = vm.createContext({SpreadsheetApp: {openById: () => ({getSheetByName: () => null})}, PropertiesService: {getScriptProperties: () => props},
     LockService: {getScriptLock: () => ({waitLock() {}, releaseLock() {}})}});
-  vm.runInContext(codi, ctx);
+  vm.runInContext(codi.replace('const IA_ACTIVA = false;', 'const IA_ACTIVA = true;'), ctx);
   vm.runInContext('Math.random = () => 0.01', ctx);
   const desades = ['Qui té el pal de la DEFIB?'];
   const enviades = [];

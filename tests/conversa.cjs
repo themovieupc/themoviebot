@@ -7,7 +7,7 @@ const test = require('node:test');
 
 const codi = fs.readFileSync(path.join(__dirname, '..', 'Cumpleanos.gs'), 'utf8');
 
-function grup(mode) {
+function grup(mode, ambIA = true) {
   const config = {GRUPO: '-42', LIBRO: 'llibre', USUARIO_BOT: 'prova_bot', TOKEN: '17:prova',
     OPENROUTER_API_KEY: 'prova', COMANDOS_DESDE: '1', RAPIDO_CLAVE: 'ruta'};
   const props = {getProperty: k => config[k], getProperties: () => ({...config}),
@@ -39,7 +39,7 @@ function grup(mode) {
       base64EncodeWebSafe: resum => resum.toString('base64url')},
     HtmlService: {createHtmlOutput: s => s}, console: {warn: (...args) => avisos.push(args)}
   });
-  vm.runInContext(codi, ctx);
+  vm.runInContext(ambIA ? codi.replace('const IA_ACTIVA = false;', 'const IA_ACTIVA = true;') : codi, ctx);
   ctx.programarIA_ = () => true;
   ctx.esActivador_ = () => true;
   ctx.actualitzarFullVinculat_ = ctx.publicarVeritatDiaria_ = ctx.felicitarSiToca_ = () => {};
@@ -75,6 +75,26 @@ function grup(mode) {
 }
 
 for (const mode of ['webhook', 'consulta']) {
+  test('Mode local, respostes directes i desament del torn en mode ' + mode, () => {
+    const {ctx, config, dir, files, consultes, enviats} = grup(mode, false);
+    vm.runInContext('Math.random = () => { throw Error("No s’espera atzar"); }', ctx);
+    config.RESPOSTA_IA_prova_bot_101 = JSON.stringify({text: 'Resposta del model anterior'});
+    const missatge = dir('/chat Qui té el pal de la DEFIB?', '');
+    assert.doesNotMatch(missatge.text, /model anterior/);
+    const resposta = dir('Botinho, quantes pizzes per a 12?', '', {reply_to_message: missatge});
+    assert.match(resposta.text, /5\./);
+    const broma = dir('/generarveritat HDMI', '');
+    assert.match(broma.text, /HDMI/);
+    assert.equal(files[3][3], broma.text);
+    assert.equal(config['ULTIMA_GENERADA/prova_bot/llibre/-42/7'], broma.text);
+    const desades = [];
+    ctx.gestionarVerdad_ = (_, text) => { desades.push(text); return 'Veritat desada!'; };
+    dir('/guardarveritat', '');
+    assert.deepEqual(desades, [broma.text]);
+    assert.equal(enviats.length, 4);
+    assert.equal(consultes.length, 0);
+  });
+
   test('Conversa de tot el tema i resposta directa a un fil anterior en mode ' + mode, () => {
     const {dir, consultes, files, avisos, lliurar, enviats} = grup(mode);
     const primer = dir('/chat Què portem al sopar de Nadal?', 'La pipsa!');

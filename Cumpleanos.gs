@@ -1,5 +1,7 @@
 // Enganxa aquest codi a l’editor d’Apps Script d’un full de càlcul privat.
 // Desa’l, torna a carregar el full i obre Aniversaris → Connecta amb Telegram.
+// Només true permet enviar consultes a OpenRouter. Una clau desada no activa la IA.
+const IA_ACTIVA = false;
 const ZONA = 'Europe/Madrid';
 const HORA_AVISO = 8;
 const ESPERA_ELIMINAR_VERITAT = 3 * 60 * 60 * 1000;
@@ -43,17 +45,18 @@ const GUIA_DEL_BOT = [
     '/veritat o /fet — llegeix una veritat a l’atzar.\n' +
     '/afegirveritat frase — desa una veritat nova.\n' +
     '/eliminarveritat frase exacta — esborra una veritat cada 3 h per persona.\n' +
-    '/generarveritat [tema] — inventa una veritat nova.\n' +
+    '/generarveritat [tema] — inventa una veritat nova a partir de les bromes del grup.\n' +
     '/guardarveritat — desa l’última veritat generada en aquest tema.\n' +
     '/afegirmemoria text — desa una dada del grup perquè /chat i /generarveritat la tinguin en compte.\n' +
     '/chat pregunta — recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, respon directament al bot sense escriure /chat.\n' +
-    'El full desa les consultes al bot i les seves respostes. Els altres missatges del grup queden fora de l’historial.',
+    'El full desa les consultes al bot i les seves respostes. Els altres missatges del grup queden fora de l’historial.\n' +
+    (IA_ACTIVA ? 'IA activa. Les consultes poden enviar-se a OpenRouter.' : 'IA desactivada. El xat i les veritats es generen al mateix script.'),
   '🎥 Cinema\n' +
     '/ratejarpeli títol nota — desa la nota de 0 a 10 amb el nom del teu perfil. Exemple: /ratejarpeli Alien 8,5\n' +
     '/veureratings [persona:nom] [usuari:@usuari] [peli:títol] — sense filtres, mostra totes les puntuacions. ' +
     'Pots filtrar per persona (nom del perfil o @usuari), per pel·lícula o per totes dues coses alhora.\n' +
     'Per exemple, per veure com ha puntuat Alien el perfil de mostra, escriu /veureratings persona:Perfil de mostra peli:Alien\n' +
-    '/recomanarpelis títol o preferències — troba pel·lícules semblants amb fonts en línia.',
+    '/recomanarpelis [filtres] — sorteja tres pel·lícules. Prova genere:terror decada:80, any:1999 o com:Alien. Combina pais:, idioma:, director:, max: i sense:. Amb ordre:fix repeteix la selecció. Tots els filtres a /recomanarpelis ajuda.',
   '📸 Fototeca\n' +
     '/capalalbum o /afegirimatge — posa l’ordre al peu d’una foto o respon a una foto amb l’ordre per desar-la. ' +
     'Quan el bot sigui administrador, reacciona a una foto amb 🍓 per desar-la gratis. També serveixen 📸 i 📷. El bot confirma que l’ha desada amb 🍓.\n' +
@@ -477,7 +480,7 @@ function actualitzarFullVinculat_(props, config) {
   if (config.LLIBRE_VERITATS_PENDENTS !== config.LIBRO) {
     prepararPendents_(SpreadsheetApp.openById(config.LIBRO), props);
   }
-  const versio = 'ordres-20/' + config.GRUPO + '/' + config.USUARIO_BOT;
+  const versio = 'ordres-21/' + config.GRUPO + '/' + config.USUARIO_BOT;
   const periode = config.LIBRO + '/' + Utilities.formatDate(new Date(), ZONA, 'yyyy-MM');
   if (config.CALENDARI_MES === periode && config.VERSIO_ORDRES === versio) return;
   const llibre = SpreadsheetApp.openById(config.LIBRO);
@@ -633,7 +636,7 @@ function instalarComandos_(token, grupo, usuario, props, libro) {
       {command: 'guardarveritat', description: 'Desa l’última veritat generada en aquest tema'},
       {command: 'afegirmemoria', description: 'Desa una dada del grup per a /chat i /generarveritat'},
       {command: 'chat', description: 'Pregunta al bot o respon-li directament. Recorda les converses del tema'},
-      {command: 'recomanarpelis', description: 'Troba pel·lícules semblants amb enllaços i sense espòilers'},
+      {command: 'recomanarpelis', description: 'Sorteja tres pel·lícules, amb títol o filtres opcionals'},
       {command: 'saluda', description: 'Saluda el grup'},
       {command: 'tria', description: 'Tria a l’atzar entre opcions numerades: /tria 1. Shrek 2. Alien'},
       {command: 'calendari', description: 'Consulta 7 dies o tria el període amb /calendari 30'},
@@ -1046,6 +1049,10 @@ function processarCuaIA_(event, inici = Date.now()) {
       ordre = COMANDES[parts[1].toLowerCase()];
       argument = parts[3] || '';
       resultat = config['RESPOSTA_IA_' + config.USUARIO_BOT + '_' + feina.pendent.id];
+      if (resultat && !IA_ACTIVA) {
+        const anterior = JSON.parse(resultat);
+        if (!anterior.local && !anterior.publicada) resultat = null;
+      }
       props.setProperty(feina.clau, JSON.stringify(feina.pendent));
     } finally {
       lock.releaseLock();
@@ -1287,8 +1294,9 @@ function responderComando_(mensaje, config, props, id) {
         const tema = partes[3] || '';
         if (veritatRepetida_(respuesta.text, memoriaGenerada.textos, tema)) {
           const desades = textosDeVeritats_(prepararVeritats_(SpreadsheetApp.openById(config.LIBRO)));
-          respuesta.text = veritatDeReserva_(tema, desades, memoriaGenerada.textos);
-          props.setProperty(clauRespostaIA, JSON.stringify({text: respuesta.text, generada: true}));
+          respuesta.text = IA_ACTIVA ? veritatDeReserva_(tema, desades, memoriaGenerada.textos) :
+            veritatLocal_(tema, desades, [], {}, memoriaGenerada);
+          props.setProperty(clauRespostaIA, JSON.stringify({text: respuesta.text, generada: true, local: !IA_ACTIVA}));
         }
       }
     }
@@ -1697,7 +1705,7 @@ function conversaDelTema_(llibre, config, m, pregunta) {
   const torns = new Map();
   const autors = new Map();
   const ultima = full?.getLastRow() || 0;
-  // L’arxiu és complet. Només les converses d’IA del mateix tema entren al context general.
+  // L’arxiu és complet. Només les converses del mateix tema entren al context general.
   for (let fila = 2; fila <= ultima; fila += 500) {
     const files = full.getRange(fila, 1, Math.min(500, ultima - fila + 1), CAPS_MISSATGES.length).getDisplayValues();
     for (const [, autor, consulta, resposta, ordre, grup, compte, fil, , id, pare] of files) {
@@ -1931,6 +1939,400 @@ function veritatRepetida_(text, anteriors, tema) {
   });
 }
 
+// Fitxes originals de la vida al campus. Cada objecte té una pista, un lloc i una escena pròpia.
+// Les pistes es contrasten amb les Veritats i la Memòria vigents, sense congelar el full al codi.
+const RACONS_LOCALS = [
+  [/\bpal\b|defib/, 'El pal de la DEFIB', 'darrere del projector', 'ha tornat al despatx amb rodetes. Ara per robar-lo cal validar la T-mobilitat.'],
+  [/sostre|sosexo|placa falsa/, 'El fals sostre del Sosexo', 'al pis de sobre del pis de sobre', 'ha abaixat el lloguer. Ara hi caben dues assos més si dormen de perfil.'],
+  [/putiflop|pitiflo|pitifli|flopib/, 'El darrer pitiflop', 'al fons del tàper blau', 'ha exigit un recompte. Li faltava un vot i a mi em sobrava una molla a la samarreta.'],
+  [/frankfurt|descompte|mostassa/, 'El descompte del frankfurt', 'a la butxaca petita de la motxilla', 'ha caducat mentre fèiem cua. Hem demanat que ens tornin almenys el temps en sobres de quètxup.'],
+  [/soterrani|\ba3\b|tunel/, 'L’ascensor de l’A3', 'al soterrani, entre el menys u i el menys dos', 'ha obert a la planta baixa d’una altra facultat. Un de Camins ha baixat dient que ja s’ho coneixia.'],
+  [/camins|pont|formigo/, 'El pont de Camins', 'entre dos marges dels apunts', 'aguanta tres cotxes, un tramvia i mig examen de càlcul. El professor hi ha escrit «justifica».'],
+  [/distorsio|podcast|microfon/, 'El micro de Distorsió', 'a la cabina del so', 'ha captat una conversa privada entre dos altaveus. L’esquerre diu que el dret només el repeteix.'],
+  [/\bdat\b|telecos|antena/, 'L’antena de la DAT', 'al terrat de Telecos', 'ha sintonitzat la reunió de demà. Tampoc hi ha quòrum.'],
+  [/cartell|pancarta|furt|robatori/, 'El cartell desaparegut', 'a sota de cinc cartells de pisos', 'ha tornat amb una grapa nova i un Erasmus reconegut de sis crèdits.'],
+  [/aess|robotica|soldador/, 'El soldador d’AESS', 'al calaix dels cables que fan por', 'ha unit els dos extrems del pressupost. Per primer cop en anys ens quadra el cercle.'],
+  [/daec|delegacio|deles/, 'El segell de la delegació', 'a la taula de les instàncies', 's’ha estampat un «pendent» al front. Per esborrar-lo li demanen una altra instància.'],
+  [/best\b|erasmus|intercanvi/, 'El passi de BEST', 'als objectes perduts de l’aeroport', 'ha fet tres intercanvis i encara no sap si l’assignatura li compta com a optativa.'],
+  [/vga|videojoc|mario kart|consola/, 'El comandament de la VGA', 'sota el coixí del jugador dos', 's’ha quedat sense piles a la darrera volta. Ha guanyat igualment perquè feia mitja hora que vèiem la demo.'],
+  [/crupc|rol\b|drac|\bdau\b|magica/, 'El dau del Club de Rol', 'al cau del drac', 'ha tret un vint a persuasió. El drac s’ha apuntat a fer torn de barra i ens ha encès la planxa.'],
+  [/debat|oratoria/, 'El cronòmetre de Debat', 'al faristol', 'ha demanat trenta segons per rebatre que s’havia acabat el temps.'],
+  [/hackupc|hackato|hackathon/, 'L’acreditació de la HackUPC', 'dins del sac de dormir', 'ha dormit vuit hores seguides. El jurat li ha donat el premi a la innovació.'],
+  [/impressora|fotocopi|toner|\bb4\b/, 'La impressora del B4', 'a la cua d’impressió', 'm’ha escrit «et trobo a faltar». Li he anat a posar paper i bloqueig immediat.'],
+  [/hdmi|adaptador|cable/, 'El cable HDMI', 'a l’únic port que no hem provat', 's’ha apuntat a una cita a cegues. Quan s’han vist ha dit que no detectava cap connexió.'],
+  [/bluetooth|altaveu|volum/, 'L’altaveu Bluetooth', 'al fons de la sala', 'ha passat els crèdits al mòbil del bar de sota. Allà ja estan aplaudint i aquí encara estem al segon acte.'],
+  [/projector|llum|bombeta/, 'El projector', 'a l’última fila', 'ha entrat en estalvi d’energia en plena persecució. El cotxe de davant ha pogut aparcar tranquil·lament.'],
+  [/pantalla|aved|fibvisiona/, 'La pantalla de TheMovie', 'a la paret del fons', 's’ha plegat just al gir de guió. Ara la història té una cantonada que ningú s’esperava.'],
+  [/subtitol|subtitulos|subs\b|doblatge|idioma/, 'El subtítol del minut dotze', 'dos segons més endavant', 'ha arribat tan aviat que ha pogut avisar el protagonista. Ara hem de buscar un altre final.'],
+  [/cinema|pel.?li|film|projeccio|sessio/, 'La sessió de dijous', 'a la sala de projeccions', 'ha començat puntual. Hem hagut d’aturar la pel·lícula perquè ningú sabia què es feia en aquests casos.'],
+  [/marato|trilogia|doble sessio/, 'La marató de cinema', 'a la tercera pausa per anar al lavabo', 'ha acabat abans que el debat sobre si la versió estesa era imprescindible.'],
+  [/cineforum|debat final|credit[s]? final/, 'El cinefòrum', 'a la porta de la sala', 'ha batut el rècord de brevetat. Només s’ha dit «una coseta» i han passat tres hores.'],
+  [/crispet|palomit|blat de moro/, 'La darrera crispeta', 'a la butaca del mig', 'ha esclatat en el minut de silenci. L’han acreditat a efectes especials.'],
+  [/butaca|seient|cadira/, 'La butaca de la fila set', 'a primera fila', 'grinyola en do menor. El compositor ha vingut a reclamar-li els drets de la banda sonora.'],
+  [/sofa|migdiada|sleepover|dormir/, 'El sofà del despatx', 'al costat de la regleta', 'ha reconegut la meva empremta lumbar. M’ha iniciat sessió directament a la migdiada de dimarts.'],
+  [/despatx|portes obertes|porta\b|pany|clau/, 'La porta del despatx', 'al passadís de les assos', 'ha preparat les portes obertes. La frontissa pregunta si això li compta com a pràctiques externes.'],
+  [/nevera|taper|carmanyola/, 'La nevera de les assos', 'a la lleixa de dalt', 'ha convocat els tàpers per ordre d’antiguitat. El primer a parlar ha estat un iogurt en llatí.'],
+  [/microones|escalfar|dinar/, 'El microones del bar', 'davant de la cua del dinar', 'ha escalfat tant el plat que el menjar ha hagut de sortir a fora a buscar una jaqueta.'],
+  [/sopar|jantar|nadal|santa claus|neules/, 'El sopar de Nadal', 'a la taula llarga del bar', 'ja té amic invisible. És qui es va oferir a rentar els plats.'],
+  [/pipsa|pizza|pizzes|formatge/, 'La pizza familiar', 'al centre de la taula', 'ha portat tota la família. Ara tenim sis pizzes petites i una discussió sobre qui hereta les vores.'],
+  [/croquet|brav[ea]s|truita|tapa\b/, 'La croqueta de bolets', 'entre les braves i la truita', 'ha passat el control de temperatura. Per fora és Nadal i per dins encara s’està formant el Sol.'],
+  [/pera\b|tiquet|macro\b|compra\b/, 'La pera del tiquet del Macro', 'a la secció de begudes', 'ha reclamat categoria de còctel. Diu que fa prou temps que conviu amb el gel i la cervesa.'],
+  [/birr|xibeca|cervesa|barra\b|jarra/, 'La gerra del B5', 'al torn de barra', 'ha fet una marca als cinc euros. Li he preguntat quants litres eren i m’ha dit que depèn de qui serveixi.'],
+  [/caf[eè]|cafetera|examen|parcial|finals/, 'La cafetera del campus', 'davant la biblioteca', 'ha demanat un cafè doble. Després de veure el calendari d’exàmens diu que avui tampoc tanca.'],
+  [/pausa|ajuda|subvencio|beca/, 'L’ajuda de la Pausa', 'a la safata de sortida de secretaria', 'ha enviat una postal. Diu que per Nadal potser arriba, però que a la foto encara surt en pessetes.'],
+  [/pressupost|diners|deu\b|embarg|bisum|bizum|euro|tresorer|1000/, 'El pressupost de TheMovie', 'a l’última cel·la del full de càlcul', 's’ha dividit entre tots els socis. Em toca el tros de la coma que queda sota la línia.'],
+  [/fursona|guineu|disfressa/, 'La cua de la disfressa', 'a la fila de les acreditacions', 's’ha posat al final de la cua. Fa dues hores que intenta avançar i sempre té algú enganxat al davant.'],
+  [/assemblea|quorum|reunio|acta\b/, 'L’acta de l’assemblea', 'al torn de precs i preguntes', 's’ha aprovat per unanimitat. Ara falta fer la reunió perquè coincideixi amb el que hi posa.'],
+  [/elecci|vot[as]?|urna|escrutini/, 'L’urna del campus', 'a la mesa electoral', 's’ha empassat una papereta en blanc. Quan l’hem oberta hi havia un avió de paper perfectament plegat.'],
+  [/jojo|perruca|divendres/, 'La perruca del JoJoFriday', 'al penjador de l’entrada', 'ha marxat abans dels crèdits. Diu que ja sap com acaba perquè li han explicat el pentinat del següent arc.'],
+  [/diada|mocador|festa major|barraca|xiringuito/, 'La barraca de la Diada', 'a la plaça de la FIB', 'ha tancat caixa. Quan l’hem tornat a obrir hi havia dues fitxes de futbolí i un val per fer un altre torn.'],
+  [/pla[cç]a|fib\b|campus|upc\b/, 'La plaça de la FIB', 'entre la font i el banc de sempre', 'ha estrenat un pas de vianants. De moment només hi passen estudiants que van a buscar el cable i tornen sense ell.'],
+  [/wifi|eduroam|internet|xarxa/, 'L’eduroam', 'al racó on abans hi havia cobertura', 'm’ha reconegut com a antic alumne. Quan ha acabat d’autenticar-me ja m’havia graduat.'],
+  [/jutge|codi|programa|compil|algorism/, 'El Jutge', 'al cas de prova ocult', 'ha acceptat el meu programa a la primera. He comprovat l’URL tres vegades i encara no m’ho crec.'],
+  [/matriu|matrius|algebra|matlab|calcul/, 'La matriu de l’examen', 'a la pissarra de l’aula', 'ha perdut el rang. Secretaria diu que per recuperar-lo ha de presentar l’original i la transposada.'],
+  [/biblioteca|estudiar|apunts/, 'El llibre de la biblioteca', 'a la taula del silenci', 's’ha renovat sol fins al juny. Li hem fet un carnet de soci perquè ja ve més que nosaltres.'],
+  [/foto|album|maduixa|pokedex/, 'La maduixa de l’àlbum', 'a la cantonada de la foto', 'ha demanat sortir bé en una foto de grup. Ens ha fet repetir la reacció quatre vegades.'],
+  [/botinho|bot\b|jarvis|telegram|pantall[a]|xat\b/, 'El bot de TheMovie', 'al calaix de les piles gastades', 'ha après a deixar algú en llegit. Ho ha provat amb el rebut del lloguer i ja tenim una segona notificació.'],
+  [/galeta|cookie|navegador/, 'La galeta del navegador', 'al costat del cafè', 'm’ha demanat que accepti les condicions. Se m’ha trencat dins la llet abans de poder rebutjar les molles.'],
+  [/calendari|data\b|aniversari|cumple/, 'El calendari de l’associació', 'entre dijous i divendres', 'ha trobat un forat per quedar tots. Resulta que era el del cargol per penjar-lo a la paret.'],
+  [/aire|aigua|font\b|pluja|plou/, 'La font del campus', 'al costat de les bicicletes', 'ha obert una sessió de preguntes. La primera fila ha sortit amb la resposta a la samarreta.'],
+  [/ascensor|escala|tard|metro|renfe|rodalies/, 'El tren de tornada', 'a l’andana de sempre', 'ha arribat amb tanta antelació que al panell encara posava que era el d’ahir.'],
+  [/oscar|premi|festival|catifa/, 'La catifa vermella', 'a l’entrada de la gala', 'ha recollit el premi a millor curt. L’hem hagut d’estirar perquè arribés fins a l’escenari.'],
+  [/trailer|anunci|publicitat|esp[oò]iler/, 'El tràiler de la sessió', 'abans del primer fotograma', 'ha explicat tant de la pel·lícula que el director l’ha hagut de presentar com un documental.'],
+  [/terror|por\b|fantasma|zombi/, 'El fantasma de la sala', 'a la butaca tretze', 'ha sortit corrents a mitja sessió. A la pantalla hi havia el preu de la segona matrícula.'],
+  [/doble|versio|muntatge|director/, 'El muntatge del director', 'al disc dur de la cabina', 'té tres quarts d’hora més. Són els que hem estat buscant el fitxer que deia FINAL_DEFINITIU_2.'],
+  [/llista|grup|soci|voluntari/, 'La llista de voluntaris', 'al full compartit', 's’ha omplert en trenta segons. En canviar el títol de «qui ve» a «qui recull», ha quedat una coma.']
+];
+
+// Cada plantilla lliga el plantejament amb el seu remat. «@» és un objecte i «#» un lloc.
+const ESCENES_LOCALS = [
+  '@ ha convocat una reunió #. Al correu hi deia «cinc minuts». Porteu carregador i roba per demà.',
+  'He anat a buscar ajuda #. @ m’ha obert la porta, m’ha vist la cara i ha canviat el cartell a «torno en deu minuts».',
+  '@ ha trobat una presa de corrent #. Ja hi ha dues facultats negociant per on ha de passar la frontera.',
+  'Algú ha deixat un post-it #. Hi deia «no tocar». @ ha estat el primer testimoni i l’únic sospitós.',
+  '@ ha enviat un àudio de set minuts des de la plaça. El primer minut diu «us ho resumeixo» i la resta se sent vent.',
+  'Avui rodàvem una escena de tensió #. @ ha dit que tenia el cable. Hem fet un primer pla de les mans buides.',
+  '@ ha proposat una sessió sense pantalles. Hem passat tres hores mirant per la finestra com algú intentava aparcar.',
+  'He fet una reserva per a dos #. @ ha vingut amb un Excel obert i m’ha preguntat si quedàvem en qualitat de socis.',
+  '@ ha demanat una taquilla #. Li han donat una clau sense número i una optativa de recerca.',
+  '@ ha enviat un «ja baixo» al grup. S’ha de reconèixer que el missatge ha baixat de seguida.',
+  'S’ha sentit un soroll #. @ ha encès el llum. Érem vuit fent veure que havíem vingut a estudiar.',
+  '@ s’ha ofert a controlar l’aforament. Han entrat disset persones i tres han sortit amb el carnet picat dues vegades. Ara en falten menys dos.',
+  '@ ha aconseguit una còpia en 4K. Per fi es veu perfectament la pestanya del navegador que algú s’ha deixat oberta.',
+  'Teníem una escena postcrèdits #. @ ja havia marxat. Al final els que hem recollit hem sortit a la pel·lícula.',
+  '@ ha posat al grup «algú té un minut?». Fins i tot el rellotge ha desactivat l’última connexió.',
+  '@ ha demanat una factura amb IVA. El bar ens ha dibuixat una fletxa fins on posa «gràcies per la visita».',
+  'He trobat una nota # que deia «soc a dins». @ ha contestat per l’altra cara que també.',
+  '@ ha enviat una ubicació en directe. Fa vint minuts que dona voltes al mateix edifici perquè el GPS també és de primer.',
+  '@ ha escrit «porto gel». En arribar # ens ha donat una ampolla d’aigua i una explicació impecable de la calor latent.',
+  '@ ha obert una enquesta amb «sí», «no» i «depèn». Ha guanyat «afegir opció».',
+  'Hem fet un simulacre d’evacuació #. @ ha cridat «hi ha menjar a baix». Hem rebaixat la marca en dos minuts.',
+  '@ ha intentat veure una pel·li a velocitat doble. Ara es queixa que li han cobrat l’entrada sencera.',
+  'M’han dit que guardés lloc #. @ ha dut una cadira plegable i hem passat tot el curt intentant entendre quin costat era el seient.',
+  '@ ha pagat el sopar amb crèdits de lliure elecció. Ens han tornat el canvi en hores de voluntariat.',
+  '@ s’ha apuntat al concurs de curts. El jurat ha trigat més a llegir el nom del fitxer que a veure l’obra.',
+  'Ens hem quedat a les fosques #. @ ha dit «silenci, que ara ve la bona». Portem dues hores veient el reflex de la sortida d’emergència.',
+  '@ ha reclamat els drets de la seva imatge. Al vídeo de la festa només surt un dit, però és un primeríssim primer pla.',
+  '@ ha estrenat una pel·lícula en pla seqüència. Consisteix a travessar la plaça sense que ningú et pari. Portem vint-i-set preses.',
+  'He anat a tornar una clau #. @ m’ha fet signar que la tornava i m’ha donat la mateixa clau per guardar el paper.',
+  '@ ha canviat el nom del grup a «IMPORTANT». Hem recuperat el nom antic per poder trobar els missatges importants.',
+  '@ ha activat els subtítols automàtics de la reunió. Cada cop que intervé tresoreria hi diu «música de suspens».',
+  'S’ha acabat el pressupost de decorats. @ ha escrit «París» en un full i ara # tenim cinema europeu.',
+  '@ ha presentat un recurs perquè al cartell sortia massa petit. Li han passat el PDF i li han dit que faci zoom.',
+  '@ ha guanyat el sorteig de l’amic invisible. Li ha tocat la persona que encara ha de dir si ve.',
+  'Hem estrenat el llibre de visites #. @ hi ha escrit «he vingut a mirar si hi havia algú». A sota hi ha dotze «jo també».',
+  '@ ha reservat una aula de vuit a deu. Ara el primer que arribi ha d’esbrinar si parlem d’hores, de dies o de capacitat.',
+  '@ ha organitzat una venda solidària de crispetes. Amb els beneficis comprarem una escombra per recuperar la inversió de sota els seients.',
+  'Algú ha fet un forat # per passar un cable. @ ha tret el cap i ha preguntat si per aquí també es podia convalidar anglès.',
+  '@ ha enviat una convocatòria amb l’assumpte «sense compromís». Quan l’he obert ja era vocal suplent.',
+  '@ ha anunciat que aquesta vegada hi haurà torns de mitja hora. De moment només s’ha apuntat la gent a la mitja hora de sopar.',
+  'A l’assemblea hem votat si calia posar ordre #. @ ha demanat que consti en acta que abans hi havia una cadira i sabia on era.',
+  '@ ha instal·lat una màquina per agafar número. Ara tenim una cua ordenadíssima per preguntar de què és la cua.'
+];
+
+function indexLocal_(text, n) {
+  let h = 2166136261;
+  for (const c of textDeCerca_(text)) h = Math.imul(h ^ c.codePointAt(0), 16777619);
+  return (h >>> 0) % n;
+}
+
+const MOTS_BUITS = new Set(('amb una uns unes per pel pels que qui quan com del dels les els als més mes esta estem sobre ' +
+  'aixo allo tots totes bot chat vull tens tenim pots podries digues algun alguna cosa coses ara tinc perque quina quin quines quins ' +
+  'fer fem fa han molt res ets soc era son nosaltres altra altre doncs pero aquest aquesta pelis veritat generarveritat').split(' '));
+
+function motsLocals_(text) {
+  return [...new Set((textDeCerca_(text).match(/[\p{L}\d]{3,}/gu) || []).filter(w => !MOTS_BUITS.has(w)))];
+}
+
+function resumLocal_(text, limit = 170) {
+  const net = String(text || '').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(net);
+  return chars.length <= limit ? net : chars.slice(0, limit - 1).join('').replace(/\s+\S*$/, '') + '…';
+}
+
+function frasesAfins_(consulta, dades) {
+  const mots = motsLocals_(consulta);
+  if (!mots.length) return [];
+  return dades.map(frase => {
+    const conjunt = new Set(motsLocals_(frase));
+    const pes = mots.reduce((n, mot) => n + (conjunt.has(mot) ? Math.min(9, mot.length) : 0), 0);
+    return {frase, pes};
+  }).filter(x => x.pes).sort((a, b) => b.pes - a.pes).map(x => x.frase);
+}
+
+function contextLocal_(conversa) {
+  const fil = conversa?.fil || [];
+  const torns = fil.length ? fil : (conversa?.historial || []);
+  const ultim = torns[torns.length - 1] || {};
+  return {ultim, torns, text: torns.slice(-3).map(t => (t.consulta || '') + ' ' + t.resposta).join(' ')};
+}
+
+function raconsLocals_(text, veritats, memoria) {
+  const tema = textDeCerca_(text);
+  const llistes = memoria.concat(veritats);
+  const relacionades = frasesAfins_(tema, llistes).slice(0, 6).map(textDeCerca_);
+  const corpus = llistes.map(textDeCerca_);
+  return RACONS_LOCALS.map(([pista, objecte, lloc, accio], i) => {
+    const directe = pista.test(tema);
+    const mencions = corpus.filter(f => pista.test(f)).length;
+    const afins = relacionades.filter(f => pista.test(f)).length;
+    return {objecte, lloc, accio, i, directe, mencions, pes: (directe ? 100 : 0) + afins * 10 + Math.min(9, mencions)};
+  }).sort((a, b) => b.pes - a.pes || a.i - b.i);
+}
+
+// Recull sintagmes curts d’objectes i espais. No cal importar les frases al codi ni copiar-ne els noms propis.
+function objectesDelFull_(frases) {
+  const resultat = new Set();
+  const noms = /\b(?:el |la |l['’])(?:adaptador|aula|armari|ascensor|banc|bicicleta|bossa|butaca|cable|cadira|caixa|cafetera|camisa|camiseta|cartell|clau|codi|cotxe|despatx|endoll|escala|finestra|font|foto|gelat|got|impressora|jaqueta|llibre|llum|mando|mocador|motxilla|nevera|ordinador|pal|pancarta|pantalla|paper|passadís|patinet|perruca|pissarra|placa|plat|porta|pressupost|projector|regleta|sala|samarreta|sofà|sostre|taula|teclat|tiquet|torradora|ventilador|volant)(?: (?:vell[ao]?|nov[ao]?|verd[ao]?|grog[ua]+|blau|blava|vermell[ao]?|negr[ea]|petit[ao]?|gegant|fals[ao]?|gran|perdud[ao]|perdut|del bar|del campus|del despatx|de la sala|de la plaça|de la FIB))?(?![\p{L}])/giu;
+  for (const frase of frases) {
+    for (const [mot] of frase.matchAll(noms)) resultat.add(mot[0].toLowerCase() + mot.slice(1));
+  }
+  return [...resultat];
+}
+
+// Amb les mateixes entrades i el mateix torn sempre es construeix el mateix acudit.
+// El torn només avança en confirmar la publicació a Telegram.
+function veritatLocal_(argument, veritats, memoria, conversa, estat) {
+  const torn = estat.torn || 0, recents = estat.textos || [];
+  const tema = resumLocal_(argument, 105);
+  const anterior = contextLocal_(conversa);
+  const segueix = /^(?:sobre )?(?:aix[oò]|l['’][uú]ltim|el mateix|el que hem dit|la conversa)/i.test(tema);
+  const pista = segueix || (!tema && conversa?.fil?.length) ? anterior.text : tema;
+  const racons = raconsLocals_(pista, veritats, memoria);
+  const directes = racons.filter(r => r.directe);
+  const familiars = racons.filter(r => r.mencions);
+  const grup = directes.length ? directes : pista && racons[0].pes >= 10 ? racons.filter(r => r.pes >= 10) :
+    familiars.length >= 5 ? familiars : racons;
+  const empremta = indexLocal_(pista + '/' + veritats.join('|') + '/' + memoria.join('|'), 1000003);
+  const detalls = objectesDelFull_(pista ? frasesAfins_(pista, memoria.concat(veritats)) : veritats);
+  const conegudes = recents.concat(veritats);
+  for (let pas = 0; pas < ESCENES_LOCALS.length + 15; pas++) {
+    const k = torn + pas;
+    const volta = Math.floor(k / ESCENES_LOCALS.length);
+    const protagonista = grup[(empremta + k + volta * 11) % grup.length];
+    const altre = racons[(empremta + k * 7 + volta + 1) % racons.length];
+    const propi = k % 5 === 0 && !recents.some(f => f.includes(protagonista.accio));
+    const detall = detalls.length && !directes.length && !propi && k % 3 === 1 ?
+      detalls[(empremta + k) % detalls.length] : '';
+    const objecte = detall ? detall[0].toUpperCase() + detall.slice(1) : protagonista.objecte;
+    let escena = propi ? '@ ' + protagonista.accio : ESCENES_LOCALS[(empremta + 5 * k) % ESCENES_LOCALS.length];
+    escena = escena.replace('@', objecte).replace('#', altre.lloc);
+    const cita = tema && !segueix && (!directes.length || motsLocals_(tema).length > 2) ? tema : '';
+    if (cita) {
+      const obertures = [
+        'A l’acta hi diu «' + cita + '». Us explico què ha passat de debò.',
+        'Hem posat «' + cita + '» al cartell i en cinc minuts s’ha embolicat.',
+        'Primer dia de rodatge de «' + cita + '».',
+        'Qui ha escrit «' + cita + '» a la pissarra del despatx?',
+        'Nova moció sobre «' + cita + '». Ja tenim el primer incident.',
+        'El grup de treball de «' + cita + '» ha durat sis minuts.',
+        'Així s’ha acabat la reunió sobre «' + cita + '».'
+      ];
+      escena = obertures[(empremta + k) % obertures.length] + ' ' + escena;
+    }
+    if (veritatRepetida_(escena, conegudes, tema)) continue;
+    if ((empremta + k) % 13 === 1) escena = '🚨 EXCLUSIVA! ' + escena;
+    else if ((empremta + k) % 17 === 2) escena += ' PASSA-HO!';
+    return escena;
+  }
+  return 'Acta ' + (torn + 1) + '. ' + grup[0].objecte + ' ha demanat una broma nova. Hem aprovat canviar de secretari.';
+}
+
+// Petites respostes específiques per a converses habituals. Les regles més precises van primer.
+const REPLIQUES_LOCALS = [
+  [/\b(?:ia|llm|openrouter|gpt|gro+k)\b|intelligencia artificial|intel.ligencia artificial/, [
+    'Tinc la IA apagada. Ara funciono amb les bromes del full i la mateixa lògica que fem servir per quadrar els torns de barra.',
+    'La IA està desactivada. Cap consulta a OpenRouter. Les bromes dolentes ja són de proximitat.',
+    'M’han desendollat la IA i m’han deixat un full de càlcul. Oficialment soc tresoreria.'
+  ]],
+  [/autodestr|desconnecta.t|apaga.t|desactiva.t|treu.te la vida/, [
+    'Tres, dos, u… *puf*. Ha saltat el projector. Jo continuo aquí.',
+    'He enviat la dimissió. Em toca aprovar-la a mi i tinc un conflicte d’interessos.',
+    'He trobat l’interruptor. Algú hi ha enganxat un post-it que diu «NO TOCAR, NEVERA».'
+  ]],
+  [/^((bot(inho)?|jarvis)[, ]+)?(stop|prou|calla|silenci|para ja)\b/, ['🤐', 'D’acord. Em quedo als crèdits.']],
+  [/per que (?:em )?(?:parl|contest|respon)|pq em parl|com funcion(?:a|es) (?:el |aquest )?bot/, [
+    'Si respons directament a un missatge meu, entenc que em parles. També em pots cridar amb /chat. A la resta del grup el deixo xerrar tranquil.'
+  ]],
+  [/que (?:saps|pots) fer|com et faig servir|ordres del bot|^ajuda\b/, [
+    'Tinc cine, safareig i feina de secretaria. /recomanarpelis per al cine, /generarveritat per al safareig i /guia per llegir la lletra petita.'
+  ]],
+  [/qui ets|com et dius|ets el bot|ets un bot|ets real|ets huma|quem e voce/, [
+    'Soc el Botinho de TheMovie. Visc en un full de càlcul i tinc vistes a la columna B.',
+    'Soc el bot de TheMovieUPC. Em van dir que era per donar quatre avisos i ara faig de consultori.'
+  ]],
+  [/qui soc|saps el meu nom|com em dic|soc qui soc/, [
+    'De moment ets qui m’està preguntant això. Per fer de porter encara em falta la llista de convidats.'
+  ]],
+  [/^no em (?:diguis|cridis|tractis)|no me llames/, ['Entesos, retiro el tractament. Tornem al tema.']],
+  [/xiringuito|s.acaba el (?:bròquil|broquil)|et jubiles|ultimes paraules/, [
+    'Abans de tancar el xiringuito voldria recuperar el tàper. El de la tapa verda. El meu llegat.',
+    'Si m’acomiadeu, feu-ho després dels crèdits. És quan em retornen el dipòsit de les claus.'
+  ]],
+  [/^bot(inho)?[!?., ]*$|^jarvis[!?., ]*$/, ['Present. Qui ha tornat a tocar la font d’entrada?', 'Digues. Aquest cop sí que he posat bé el micro.', 'Soc aquí. Em sentiu al fons?']],
+  [/^(hola|holi|bones|bon dia|bona tarda|buenas|oi bot|ola bot|hello|ei\b|ep\b).{0,16}$/, [
+    'Ei! Avui vens pel cine o pel safareig de després?', 'Bones! T’he guardat lloc. La jaqueta del costat també és sòcia.', 'Hola! Entra, que encara som als tràilers.'
+  ]],
+  [/bona nit|adeu\b|fins dema|boa noite|me.n vaig/, ['Bona nit. Si surts l’últim, apaga la pantalla. A mi deixa’m el llumet.', 'Fins ara! Vigila amb la regleta quan surtis.']],
+  [/^com (?:estas|va|anem|ho portes)|^que tal|^como estas/, ['Vaig tirant. Del cable equivocat, a jutjar pel soroll de la sala.', 'Millor que el pressupost i pitjor que la cafetera.']],
+  [/gracies|merci|obrigad|grazie/, ['De res! Posa’m als agraïments, entre la gent del so i qui va portar gel.', 'A tu. Et passo la factura en crispetes.']],
+  [/^(?:lol|xd|jaj|hah|jej|kkk|memeo|em pixo|😂|🤣)/, ['Riu, riu. Al pròxim curt et posaré de públic en directe.', 'Una rialla! Atureu el recompte, que avui surto en positiu.']],
+  [/bot (?:dolent|inutil)|funciones fatal|quina merda|robot? muito ruim|molt malament/, [
+    'Ho apunto al full de queixes. Per fi una pestanya amb activitat.', 'Accepto la crítica. Una estrella a /ratejarpeli i cinc minuts de debat a la sortida?'
+  ]],
+  [/bon bot|molt be bot|t.estimo|t.estime|ets el millor|t.estimem/, ['Ho posaré al currículum. Just a sobre d’«Excel avançat».', 'Un moment, que estic fent una captura perquè a la reunió no s’ho creuran.']],
+  [/mitocondri/, ['Els mitocondris són orgànuls que transformen energia dels nutrients en ATP mitjançant la respiració cel·lular. L’ATP és com les fitxes del bar, però serveix per fer funcionar la cèl·lula.']],
+  [/ortogonal|matrius|matriu\b/, ['Una matriu real quadrada Q és ortogonal si QᵀQ = I. Les columnes tenen norma 1 i són perpendiculars entre si. Girar el plànol del despatx conserva les distàncies. Moure el sofà ja és una altra assignatura.']],
+  [/qui (?:ha |va )?(?:roba|agafa|te|porta|furt).*(?:\bpal\b|defib)|on (?:es|esta|para).*pal\b/, [
+    'La meva teoria és que el pal va marxar pel seu compte. Duia anys dret a les reunions i mai ningú li havia ofert una cadira.',
+    'L’última pista és una motxilla de dos metres i algú demanant si al metro cal validar el pal per separat.',
+    'La DEFIB busca el pal i el pal busca una sala amb prou alçada. De moment només puc confirmar el segon conflicte.'
+  ]],
+  [/qui (?:ha |va )?(?:roba|agafa|te|porta|furt).*cartell|on .*cartell/, ['El cartell nadalenc? Pregunta a la DAT. Jo només tinc una foto de quatre trossos de cinta adhesiva amb una coartada impecable.']],
+  [/quin dia.*(?:sessio|cine|quedem)|quan.*(?:sessio|quedem|marato)|que (?:hi ha|fem) (?:avui|dema)|pla (?:de|per)/, [
+    'Mira /calendari 14 per veure què tenim les dues setmanes vinents. Si hi diu «pendent de sala», ja tens el gènere de la sessió. Suspens.'
+  ]],
+  [/com.*(?:guardo|guardar|deso|desar).*(?:foto|imatge)|com.*album/, ['Respon a la foto amb /capalalbum o reacciona-hi amb 🍓 si soc administrador. Amb /obrelalbum en recuperes una a l’atzar.']],
+  [/guardar.*veritat|com.*afegir.*veritat/, ['Per conservar la darrera que he inventat en aquest tema, /guardarveritat. Si és teva, /afegirveritat i la frase.']],
+  [/expressament|com.*(?:recordar|memoria)|que recordes|que guardes|privacitat|historial/, [
+    'El full desa les consultes que em feu i el que responc. Segueixo el fil dins del tema. Amb /afegirmemoria pots deixar una dada per a tot el grup.'
+  ]],
+  [/que es themovie|que feu a themovie|quina associacio|que es la defib|que es la dat/, [
+    'TheMovieUPC és l’associació de cinema del Campus Nord. La DEFIB és la delegació de la FIB i la DAT, la de Telecos. El pal encara no ha formalitzat cap afiliació.'
+  ]],
+  [/quina (?:pel.?li|peli)|recomana.*(?:cine|film|veure|peli)|que (?:mirem|veiem|projectem)/, [
+    'Jo posaria The Thing. Neu, gent tancada en una habitació i dubtes sobre qui és qui. Una reunió d’assos amb pressupost. Per més opcions, /recomanarpelis terror anys 80.',
+    'Proposo After Hours. Sortir un moment i acabar sense saber com tornar a casa em sembla una experiència molt de campus. Tens més opcions amb /recomanarpelis.'
+  ]],
+  [/drac|dau\b|historia magica|club de rol/, ['Si ja tenim força i valor, només falta trobar qui ha agafat el dau. Aposto pel drac. És l’únic de la taula amb inventari propi.']],
+  [/quina hora|quin dia es avui/, ['El rellotge de la sala va cinc minuts tard i el del projector encara diu 2007. Mira el segell de Telegram, és l’únic que fitxa.']],
+  [/com estas de bateria|gastes aigua|gast(ar|es).*aigua|consum.*(?:energia|electricitat)/, [
+    'El xat d’ara funciona amb regles del mateix script. Continua fent servir servidors, però no fa consultes a cap model. De litres no en tinc cap mesura.'
+  ]]
+];
+
+const PLATS_LOCALS = [
+  ['patates braves', 'la salsa a part, que sempre hi ha qui vol arribar viu a les postres'],
+  ['hummus amb bastonets de pastanaga', 'el bol al mig i així tenim una excusa respectable per tornar a passar el pa'],
+  ['truita de patates tallada a daus', 'dues meitats, una amb ceba i l’altra per a la comissió de reclamacions'],
+  ['mandarines', 'ja venen dividides en racions i fan bona olor quan algú obre un tàper de fa tres setmanes'],
+  ['pa amb tomàquet i escalivada', 'el tomàquet que el suqui cadascú, així ja tenim activitat de cohesió'],
+  ['croquetes de bolets', 'deixeu-ne una de reserva per a qui s’hagi passat el sopar obrint la porta'],
+  ['pipsa de verdures', 'talleu-la a quadrats i veureu el grup redescobrir les desigualtats socials a les cantonades'],
+  ['neules i torró', 'la neula fa de pal de la DEFIB fins que algú la suca a la xocolata'],
+  ['empanades d’espinacs', 'mengen bé tant els puntuals com els que diuen que estan arribant'],
+  ['olives i cogombrets', 'només necessitem una forquilla i un sistema de torns millor que el del microones'],
+  ['coca de recapte', 've en format panoràmic i aguanta tota la sessió sense perdre resolució'],
+  ['pastís de xocolata', 'si surt malament en diem brownie i salvem la producció'],
+  ['guacamole amb nachos', 'vigileu el minut en què s’acaben els nachos i comença la fase de cullera'],
+  ['pomes al forn amb canyella', 'les podem deixar fetes abans que comenci la discussió sobre la versió estesa'],
+  ['crispetes amb pebre vermell', 'la bossa grossa al mig i per una vegada tindrem pressupost per a efectes sonors'],
+  ['pa de pessic de llimona', 'funciona de postres i també d’esmorzar per a l’equip que reculli demà']
+];
+
+function soparLocal_(text, pregunta, memoria, anterior) {
+  const tema = /sopar|jantar|nadal|natal|cena|pipsa|pizza|pizzes|menjar|croquet|braves|amanida|salada|tinc gana|tengo hambre/;
+  const segueix = /^(i |per[oò] |doncs |no |ara |quina |quant|que |botinho|en |una altra|mes |un altre)|altra cosa|alguna cosa|ens el paga/.test(text);
+  if (!tema.test(text) && !(segueix && tema.test(textDeCerca_(anterior.text)))) return '';
+  const dades = memoria.filter(s => tema.test(textDeCerca_(s)));
+  const previstos = textDeCerca_(dades.join(' '));
+  const ultim = textDeCerca_(anterior.ultim.resposta || '');
+  if (/quant|quantes|quants|persones|gent som|cuantas|porcions/.test(text) && /pips|pizz/.test(text + ultim)) {
+    const n = /\b([1-9]\d{0,2})\b/.exec(text);
+    if (!n) return 'Quantes persones sou? Amb el nombre de comensals et calculo les pizzes i deixo un marge per a qui «només en vol un tros».';
+    return 'Per a ' + n[1] + ' persones, si les pizzes tenen 8 talls i en voleu 3 per cap, en demanaria ' +
+      Math.ceil(+n[1] * 3 / 8) + '. Qui vingui dient que no té gana que ho signi abans d’obrir les caixes.';
+  }
+  if (/llista|lista|ja tenim|hi ha apuntat|que hi ha|que portem|quin dia|quan es|menu/.test(text) && dades.length &&
+      !/afeg|propos|recoman|mes |altr/.test(text)) return 'Al full hi tenim això. ' + resumLocal_(dades.join(' '), 650) + ' Jo vigilo que ningú torni a comptar el gel com a plat.';
+  if (/paga|pressupost|pausa|subvenc/.test(text)) return 'Si depenem de l’ajuda de la Pausa, reserveu per al Nadal que ve. Mentrestant, proposem un preu per cap i confirmem amb el bar què hi entra.';
+  if (/obvi|evident/.test(text) && /pizz|pips/.test(previstos)) return 'La pipsa, és clar. Ja surt al full. La qüestió difícil és qui s’endú la capsa quan toqui recollir.';
+  const evitem = textDeCerca_([previstos, pregunta, anterior.text].join(' '));
+  const plats = PLATS_LOCALS.filter(([nom]) => !motsLocals_(nom).some(mot => evitem.includes(mot.slice(0, -1) || mot)));
+  const opcions = plats.length ? plats : PLATS_LOCALS;
+  const [plat, motiu] = opcions[indexLocal_(pregunta + ultim, opcions.length)];
+  return 'Jo hi afegiria ' + plat + '. ' + motiu[0].toUpperCase() + motiu.slice(1) + '.';
+}
+
+function xatLocal_(pregunta, veritats, memoria, conversa) {
+  const text = textDeCerca_(pregunta).replace(/[’‘]/g, "'");
+  const anterior = contextLocal_(conversa);
+  const escollir = opcions => opcions[indexLocal_(text, opcions.length)];
+  const calcul = /^(?:quant (?:fa|es|son) )?(-?\d{1,8}(?:[.,]\d+)?)\s*([+\-*/x×])\s*(-?\d{1,8}(?:[.,]\d+)?)[? ]*$/.exec(text);
+  if (calcul) {
+    const a = Number(calcul[1].replace(',', '.')), b = Number(calcul[3].replace(',', '.'));
+    if (calcul[2] === '/' && !b) return 'Dividir per zero no està definit. Ho ha tornat a intentar tresoreria?';
+    const valor = calcul[2] === '+' ? a+b : calcul[2] === '-' ? a-b : calcul[2] === '/' ? a/b : a*b;
+    return String(+valor.toPrecision(14)).replace('.', ',') + '. Aquest cop he ensenyat el procediment al full i m’ha aprovat.';
+  }
+  const sopar = /cartell|autodestr|\bia\b|openrouter|^no em (?:diguis|cridis)/.test(text)
+    ? '' : soparLocal_(text, pregunta, memoria, anterior);
+  if (sopar) return sopar;
+  if (anterior.ultim.resposta && /^(?:i )?(?:que vols dir|per que|perque|pq|com es aixo|explica.t|en quin sentit|i aixo)\b/.test(text)) {
+    const abans = resumLocal_(anterior.ultim.resposta.split(/[.!?]\s/)[0], 95);
+    if (/puf|autodestru|desconnect|simbolic/.test(textDeCerca_(anterior.ultim.resposta))) return 'Volia dir que puc fer *puf* pel teatre. Continuo connectat, i la prova és que t’estic contestant.';
+    const relat = raconsLocals_(abans, veritats, memoria)[0];
+    return 'Em referia a «' + abans + '». ' + relat.objecte + ' ' + relat.accio;
+  }
+  const dades = frasesAfins_(pregunta, memoria);
+  if (dades.length && /^(?:bot(?:inho)?[, ]+)?(?:on |a quina|quan |qui |quin|que |com |record|saps|es cert)/.test(text)) {
+    return 'A la memòria del grup hi consta «' + resumLocal_(dades[0], 420) + '». Ho tenim per escrit, que aquí ja és molt.';
+  }
+  for (const [patro, opcions] of REPLIQUES_LOCALS) if (patro.test(text)) return escollir(opcions);
+  const context = anterior.ultim.resposta || '';
+  const curt = /^(?:i |ell|ella|per[oò] |altra|una altra|doncs|aixo|com|mes\b|si\b|no\b)/.test(text);
+  const pista = pregunta + (curt ? ' ' + context : '');
+  const afins = frasesAfins_(pregunta, veritats).filter(f => f.length < 190 && !/https?:|@|\d{6,}|[\r\n]/.test(f));
+  const racons = raconsLocals_(pista, veritats, memoria);
+  const r = racons[0];
+  const escena = r.objecte + ' ' + r.accio;
+  if (/^on\b|^a on\b|^donde\b/.test(text) && r.directe) return 'Jo començaria buscant ' + r.lloc + '. ' + escena;
+  if (/explica.*(?:acudit|broma|xafard|veritat)|fes.me riure|safareig|explicam alguna cosa|algun acudit/.test(text)) {
+    return veritatLocal_('', veritats, memoria, conversa, {torn: indexLocal_(text, 127), textos: []});
+  }
+  if (dades.length) return 'Segons el que m’heu fet recordar, «' + resumLocal_(dades[0], 340) + '». ' + escena;
+  if (r.directe) return escena;
+  if (afins.length && /record|veritat|que es diu|que saps|que opines|que en penses/.test(text)) {
+    return 'A Veritats hi corre aquesta broma. «' + resumLocal_(afins[0]) + '». Jo la posaria a la secció de ficció.';
+  }
+  if (curt && context) return 'Seguim amb «' + resumLocal_(context, 85) + '»? ' + escena;
+  const dues = /^(.{1,60})\s+o\s+(.{1,60}?)\??$/i.exec(pregunta);
+  if (dues) return 'El meu vot és per «' + escollir([dues[1], dues[2]]) + '». Si voleu una segona volta, feu /tria 1. ' + dues[1] + ' 2. ' + dues[2] + '.';
+  if (/^(?:puc |podem |hauria |hauriem |vols |t.agrada |es veritat )/.test(text)) return escollir([
+    'Jo votaria que sí. Si surt malament direm que era una prova de càmera.',
+    'Només si al final dels crèdits hi diu qui recull. Tinc experiència en aquest tema.',
+    'Amb el pressupost que tenim, faria primer la versió curta. Si funciona, ja hi haurà seqüela.'
+  ]);
+  const detall = resumLocal_(pregunta, 75);
+  const raco = racons[indexLocal_(text, Math.min(15, racons.length))];
+  return escollir([
+    'De «' + detall + '» no en tinc prou pistes. Si em dius quin detall vols recordar, el busco al full.',
+    'M’has enganxat. Sobre «' + detall + '» no hi tinc res fiable. Ho deixem com a pregunta del cinefòrum?',
+    'Això de «' + detall + '» se m’escapa. La meva especialitat és el que passa ' + raco.lloc + '.',
+    'No et sabria dir «' + detall + '». Puc consultar la memòria de la colla o improvisar una broma amb /generarveritat.'
+  ]);
+}
+
 function estilDeVeritat_(admetReclam) {
   const idea = aLAtzar_([
     'Fes una observació seca, com qui comenta una cosa evident.',
@@ -2011,13 +2413,21 @@ function calcularRespostaIA_(ordre, argument, config, missatge) {
     argument = argument.replace(/^@\w+[:,]?\s*/, '');
   }
   if (ordre === 'chat' && !argument.trim()) return {text: 'Què em vols preguntar? Escriu /chat i la teva pregunta.'};
-  if (ordre === 'recomanarpelis' && !argument.trim()) return {text: 'Quina mena de pel·lícula busques? Prova /recomanarpelis com Arrival, però més optimistes.'};
-  if (ordre !== 'recomanarpelis' && !config.OPENROUTER_API_KEY) return {text: 'Falta configurar OPENROUTER_API_KEY a les propietats del projecte d’Apps Script.'};
+  const model = IA_ACTIVA && !!config.OPENROUTER_API_KEY;
   const fins = Date.now() + TEMPS_CONSULTA_IA;
   let resposta;
   try {
     if (ordre === 'recomanarpelis') {
-      resposta = recomanarPelis_(argument, config.OPENROUTER_API_KEY, fins);
+      const cataleg = !argument.trim() || /^(ajuda|help|\?|g[eè]neres?)$/i.test(argument.trim()) ||
+        /(?:^|\s)[\p{L}]+\s*:|\b(?:anys|d[eè]cada)\s+\d/iu.test(argument) || generePeli_(argument);
+      if (model && !cataleg) {
+        try {
+          resposta = recomanarPelis_(argument, config.OPENROUTER_API_KEY, fins);
+        } catch (error) {
+          if (!(error instanceof ErrorIA)) throw error;
+        }
+      }
+      if (!resposta || resposta.startsWith('No he pogut verificar')) resposta = sortejarCataleg_(argument);
     } else {
       const llibre = SpreadsheetApp.openById(config.LIBRO);
       const lock = LockService.getScriptLock();
@@ -2036,7 +2446,11 @@ function calcularRespostaIA_(ordre, argument, config, missatge) {
         console.warn('No s’ha pogut llegir l’historial del tema.');
         conversa = missatge?.citaBot?.text ? {fil: [{resposta: missatge.citaBot.text}]} : {};
       }
-      if (ordre === 'generarveritat') {
+      if (!model) {
+        resposta = ordre === 'generarveritat'
+          ? veritatLocal_(argument, veritats, memoria, conversa, memoriaDeVeritats_(config))
+          : xatLocal_(argument, veritats, memoria, conversa);
+      } else if (ordre === 'generarveritat') {
         resposta = generarVeritatAmbMemoria_(argument, veritats, config, memoria, fins, conversa);
       } else {
         const instruccio = 'Respon directament a la pregunta en català amb humor i sarcasme còmplice. Per a una pregunta curta, n’hi ha prou amb una o dues frases. Si et falten dades, digues-ho.';
@@ -2048,10 +2462,11 @@ function calcularRespostaIA_(ordre, argument, config, missatge) {
     if (!(error instanceof ErrorIA) && !(error instanceof ErrorDePestanya)) throw error;
     return {text: error.message};
   }
-  return {text: Array.from(resposta).slice(0, 2000).join(''), generada: ordre === 'generarveritat'};
+  return {text: Array.from(resposta).slice(0, 2000).join(''), generada: ordre === 'generarveritat', local: !model};
 }
 
 function consultarModel_(clau, instruccio, dades, json = false, fins = Date.now() + TEMPS_CONSULTA_IA) {
+  if (!IA_ACTIVA) throw new ErrorIA('La IA està desactivada.');
   const esXat = typeof dades.pregunta === 'string';
   const peticio = {
     max_tokens: 4096,
@@ -2076,6 +2491,7 @@ function consultarModel_(clau, instruccio, dades, json = false, fins = Date.now(
 }
 
 function cridarOpenRouter_(clau, peticio, json, acceptaFrasesCompletes, segons) {
+  if (!IA_ACTIVA) throw new ErrorIA('La IA està desactivada.');
   let resposta;
   try {
     resposta = UrlFetchApp.fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -2117,6 +2533,259 @@ function cridarOpenRouter_(clau, peticio, json, acceptaFrasesCompletes, segons) 
     console.warn('Resposta incompleta d’OpenRouter', cos?.model, opcio?.finish_reason, cos?.usage?.completion_tokens);
     throw new ErrorFormatIA('La IA no ha pogut completar la resposta després de diversos intents. Torna-ho a provar més tard.');
   }
+}
+
+// Les peticions de xarxa només descarreguen blocs numerats de dades públiques.
+const AJUDA_CATALEG = [
+  '🎞 /recomanarpelis [filtres]',
+  'Sense filtres, tres pel·lícules a l’atzar. Pots combinar els camps separant-los amb espais.',
+  '• genere:terror,comèdia demana tots dos gèneres. Amb terror|thriller n’hi ha prou amb un.',
+  '• sense:terror,drama exclou gèneres.',
+  '• any:1999 o any:1980-1999 · decada:90',
+  '• pais:Japó · idioma:català (llengua original)',
+  '• director:Agnès Varda · minuts:80-110 · max:95 · min:60',
+  '• com:Alien (1979) cerca afinitats · titol:Matrix cerca pel nom.',
+  '• quantitat:1 fins a 5 · ordre:fix per repetir la selecció o ordre:atzar per sortejar.',
+  'Exemples',
+  '/recomanarpelis genere:animació pais:Japó max:120',
+  '/recomanarpelis com:Barbarella sense:terror any:1960-2000',
+  '/recomanarpelis idioma:català ordre:fix',
+  'Escriu /recomanarpelis generes per veure tota la llista.'
+].join('\n');
+
+const GENERES_CATALEG = [
+  'acció', 'animació', 'anime', 'arts marcials', 'atracaments', 'aventures', 'biografia', 'bèl·lic',
+  'carretera', 'ciberpunk', 'ciència-ficció', 'comèdia', 'curt', 'distopia', 'documental', 'drama',
+  'espies', 'esport', 'experimental', 'familiar', 'fantasia', 'històric', 'independent', 'juvenil',
+  'LGBTIQ+', 'misteri', 'monstres', 'musical', 'mut', 'música', 'Nadal', 'negre', 'policíac', 'polític',
+  'psicològic', 'romanç', 'satíric', 'superherois', 'terror', 'thriller', 'vampirs', 'western', 'zombis'
+];
+
+function clauPeli_(s) {
+  return textDeCerca_(s).replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function lotPeli_(titol) {
+  let h = 0;
+  for (const c of clauPeli_(titol)) h = (31 * h + c.codePointAt(0)) % SIGNATURES_CATALEG.length;
+  return h;
+}
+
+function generePeli_(s) {
+  const mot = clauPeli_(s);
+  const variants = {
+    scifi: 'ciència-ficció', cienciaficcion: 'ciència-ficció', sf: 'ciència-ficció', ficcio: 'ciència-ficció',
+    por: 'terror', horror: 'terror', comedia: 'comèdia', humor: 'comèdia', horrorfilm: 'terror',
+    noir: 'negre', crimen: 'policíac', crim: 'policíac', guerra: 'bèl·lic', romantica: 'romanç',
+    romance: 'romanç', amor: 'romanç', suspense: 'thriller', suspens: 'thriller', intriga: 'misteri',
+    animacion: 'animació', dibuixos: 'animació', aventures: 'aventures', aventura: 'aventures',
+    accio: 'acció', accion: 'acció', infantil: 'familiar', lgbt: 'LGBTIQ+', queer: 'LGBTIQ+',
+    zombies: 'zombis', nadalenca: 'Nadal', roadmovie: 'carretera', fantastic: 'fantasia', cyberpunk: 'ciberpunk'
+  };
+  return GENERES_CATALEG.find(g => clauPeli_(g) === mot) ||
+    (Object.prototype.hasOwnProperty.call(variants, mot) && variants[mot]);
+}
+
+class ErrorFiltre extends Error {}
+
+function filtresPelis_(entrada) {
+  const f = {inclos: [], fora: [], quantitat: 3, fix: false, des: 1888, fins: 9999, min: 0, max: Infinity};
+  const text = entrada.trim();
+  const camps = [...text.matchAll(/(?:^|\s)([\p{L}]+)\s*:\s*/gu)];
+  const error = mot => { throw new ErrorFiltre('Revisa «' + mot + '». Consulta /recomanarpelis ajuda.'); };
+  function interval(valor, a, b) {
+    const m = /^(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?$/.exec(valor);
+    if (!m || +m[1] < a || +(m[2] || m[1]) > b || +m[1] > +(m[2] || m[1])) error(valor);
+    return [+m[1], +(m[2] || m[1])];
+  }
+  function decada(s) {
+    if (!/^(?:\d{2})?\d0$/.test(s)) error(s);
+    f.des = s.length === 4 ? +s : +s < 30 ? 2000 + +s : 1900 + +s;
+    f.fins = f.des + 9;
+  }
+  function afegirGeneres(v, excloure) {
+    for (const grup of v.split(/[,+]/).filter(t => t.trim())) {
+      const opcions = grup.split('|').map(g => {
+        const genere = generePeli_(g);
+        if (!genere) throw new ErrorFiltre('No reconec el gènere «' + g.trim() + '». Escriu /recomanarpelis generes.');
+        return genere;
+      });
+      if (excloure) f.fora.push(...opcions);
+      else f.inclos.push(opcions);
+    }
+  }
+  let lliure = text.slice(0, camps[0]?.index).trim();
+  const dec = /\b(?:anys|años|decada|dècada)\s+(\d{2,4})\b/i.exec(lliure);
+  if (dec) {
+    decada(dec[1]);
+    lliure = lliure.replace(dec[0], '').trim();
+  }
+  if (/^\d{4}(?:[-–]\d{4})?$/.test(lliure)) {
+    [f.des, f.fins] = interval(lliure, 1888, 9999);
+  } else if (lliure && generePeli_(lliure)) {
+    afegirGeneres(lliure, false);
+  } else if (lliure) {
+    const parts = lliure.replace(/^(?:com|(?:pel·?lícules |pelis )?semblants? a)\s+/i, '').split(/,\s*(?=però |amb |sense )/i);
+    f.com = parts.shift();
+    for (const part of parts) {
+      const desig = part.replace(/^(?:però |amb |sense |més |menys )+/i, '').replace(/ camp$/i, '');
+      if (generePeli_(desig)) afegirGeneres(desig, /^(?:sense |.*menys )/i.test(part));
+    }
+  }
+  for (const [i, marca] of camps.entries()) {
+    const k = textDeCerca_(marca[1]);
+    const v = text.slice(marca.index + marca[0].length, camps[i + 1]?.index).trim().replace(/^["«]|["»]$/g, '');
+    if (!v) error(k);
+    if (['genere', 'generes', 'genero', 'genre', 'sense'].includes(k)) afegirGeneres(v, k === 'sense');
+    else if (k === 'any' || k === 'anys' || k === 'ano') [f.des, f.fins] = interval(v, 1888, 9999);
+    else if (k === 'decada') decada(v);
+    else if (k === 'minuts' || k === 'durada') [f.min, f.max] = interval(v, 1, 999);
+    else if (k === 'min' || k === 'max') f[k] = interval(v, 1, 999)[0];
+    else if (['pais', 'idioma', 'director', 'titol'].includes(k)) f[k] = textDeCerca_(v);
+    else if (k === 'direccio' || k === 'directora') f.director = textDeCerca_(v);
+    else if (k === 'llengua') f.idioma = textDeCerca_(v);
+    else if (k === 'com' || k === 'semblant') f.com = v;
+    else if (k === 'quantitat' || k === 'n') f.quantitat = interval(v, 1, 5)[0];
+    else if (k === 'ordre' && /^(fix|atzar)$/i.test(v)) f.fix = textDeCerca_(v) === 'fix';
+    else error(marca[1] + ':' + v);
+  }
+  if (f.min > f.max || f.inclos.some(g => g.every(m => f.fora.includes(m)))) error(text);
+  if (f.com) {
+    const any = /\s*\((\d{4})\)$/.exec(f.com);
+    if (any) { f.anyBase = Number(any[1]); f.com = f.com.slice(0, any.index).trim(); }
+    f.com = f.com.replace(/^[«“"]|[»”"]$/g, '');
+  }
+  const paisos = {usa: 'estats units', eua: 'estats units', uk: 'regne unit', japan: 'japo', japon: 'japo',
+    francia: 'franca', espana: 'espanya', corea: 'corea del sud', argentina: 'argentina'};
+  if (f.pais && Object.prototype.hasOwnProperty.call(paisos, f.pais)) f.pais = paisos[f.pais];
+  return f;
+}
+
+function carregarLotPelis_(i) {
+  const url = 'https://raw.githubusercontent.com/themovieupc/themoviebot/main/cataleg/' +
+    String(i).padStart(2, '0') + '.tsv.gz';
+  const fitxer = UrlFetchApp.fetch(url, {timeoutSeconds: 8, followRedirects: false, muteHttpExceptions: true});
+  if (fitxer.getResponseCode() !== 200) throw new Error('Catàleg no accessible');
+  const bytes = fitxer.getContent();
+  const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)
+    .map(b => (b & 255).toString(16).padStart(2, '0')).join('');
+  if (hash !== SIGNATURES_CATALEG[i]) throw new Error('El catàleg no correspon a aquesta versió');
+  return Utilities.ungzip(Utilities.newBlob(bytes, 'application/x-gzip', 'pelis.gz')).getDataAsString('UTF-8');
+}
+
+function llegirPeli_(linia) {
+  const [id, any, noms, generes, paisos, directors, minuts, enllacos, idiomes] = linia.split('\t');
+  const llista = camp => camp ? camp.split('|') : [];
+  return {id: id.replace(/^\*/, ''), any: +any, noms: llista(noms), generes: llista(generes),
+    paisos: llista(paisos), directors: llista(directors), minuts: +minuts, pes: +enllacos, idiomes: llista(idiomes)};
+}
+
+function concordaPeli_(p, f) {
+  if (p.any < f.des || p.any > f.fins || (f.min || f.max < Infinity) &&
+      (!p.minuts || p.minuts < f.min || p.minuts > f.max)) return false;
+  if (f.fora.some(g => p.generes.includes(g)) || !f.inclos.every(op => op.some(g => p.generes.includes(g)))) return false;
+  if (f.pais && !p.paisos.some(s => textDeCerca_(s) === f.pais)) return false;
+  if (f.idioma && !p.idiomes.some(s => textDeCerca_(s) === f.idioma)) return false;
+  if (f.director && !p.directors.some(s => textDeCerca_(s).includes(f.director))) return false;
+  if (f.titol && !p.noms.some(s => textDeCerca_(s).includes(f.titol))) return false;
+  return true;
+}
+
+function propostaPeli_(p, base, f) {
+  if (!concordaPeli_(p, f) || p.id === base?.id) return null;
+  let punts = 0;
+  let motiu = '';
+  if (base) {
+    const comuns = p.generes.filter(g => base.generes.includes(g));
+    const direccio = p.directors.find(d => base.directors.includes(d));
+    if (!comuns.length && !direccio) return null;
+    const afinitat = comuns.reduce((s, g) => s + (['drama', 'comèdia', 'acció'].includes(g) ? 1 : 3), 0);
+    const proximitat = Math.max(0, 1 - Math.abs(p.any - base.any) / 25);
+    const format = ['animació', 'documental', 'mut', 'curt'].filter(g => p.generes.includes(g) !== base.generes.includes(g));
+    punts = afinitat + (direccio ? 2 : 0) + 3 * proximitat - 2 * format.length +
+      (p.paisos.some(pais => base.paisos.includes(pais)) ? 1 : 0) - 0.4 * (p.generes.length - comuns.length);
+    const detalls = comuns.slice(0, 3);
+    if (direccio) detalls.push('direcció de ' + direccio);
+    motiu = 'Coincideix amb ' + base.noms[0] + ' en ' + detalls.join(', ') + '.';
+  }
+  // Sorteig ponderat sense reemplaçament. Les obres amb més fitxes tenen més opcions, totes en tenen.
+  const pes = 1 + Math.sqrt(p.pes);
+  const ordre = f.fix ? -pes : -Math.log(Math.max(Number.EPSILON, Math.random())) / pes;
+  return {p, punts, motiu, ordre};
+}
+
+function sortejarCataleg_(entrada) {
+  if (/^(ajuda|help|\?)$/i.test(entrada.trim())) return AJUDA_CATALEG;
+  if (/^g[eè]neres?$/i.test(entrada.trim())) return '🎬 ' + GENERES_CATALEG.join(' · ') +
+    '\n\n/recomanarpelis genere:ciència-ficció,terror sense:zombis';
+  let f;
+  try { f = filtresPelis_(entrada); } catch (error) {
+    if (error instanceof ErrorFiltre) return error.message;
+    throw error;
+  }
+  const lots = SIGNATURES_CATALEG.map((_, i) => i);
+  if (!f.fix) {
+    for (let i = lots.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [lots[i], lots[j]] = [lots[j], lots[i]];
+    }
+  }
+  const fi = Date.now() + 45000;
+  let base, reserva = false;
+  const candidats = [];
+  const vistos = new Set();
+  const compara = (a, b) => b.punts - a.punts || a.ordre - b.ordre || a.p.id.localeCompare(b.p.id);
+  function buscarBase(dades) {
+    const titol = clauPeli_(f.com);
+    for (const linia of dades.split('\n')) {
+      const p = llegirPeli_(linia);
+      if (f.anyBase && p.any !== f.anyBase) continue;
+      if ((!base || p.pes > base.pes) && p.noms.some(n => clauPeli_(n) === titol)) base = p;
+    }
+  }
+  function afegir(dades) {
+    for (const linia of dades.split('\n')) {
+      if (!linia || linia[0] === '*') continue;
+      const p = llegirPeli_(linia);
+      if (vistos.has(p.id)) continue;
+      const opcio = propostaPeli_(p, base, f);
+      if (!opcio) continue;
+      candidats.push(opcio);
+      vistos.add(p.id);
+    }
+    candidats.sort(compara);
+    candidats.length = Math.min(60, candidats.length);
+  }
+  try {
+    if (f.com) buscarBase(carregarLotPelis_(lotPeli_(f.com)));
+    if (!f.com || base) {
+      for (const lot of lots) {
+        afegir(carregarLotPelis_(lot));
+        if (candidats.length >= (base ? 30 : f.quantitat * 3)) break;
+        if (Date.now() >= fi) { reserva = true; break; }
+      }
+    }
+  } catch (error) {
+    reserva = true;
+    console.warn('S’utilitza la selecció de cinema integrada.');
+  }
+  if (reserva) {
+    if (f.com && !base) buscarBase(RESERVA_CATALEG);
+    if (!f.com || base) afegir(RESERVA_CATALEG);
+  }
+  const nota = reserva ? 'Catàleg parcial. ' : '';
+  if (f.com && !base) return nota + 'No trobo «' + f.com + '». Prova el títol original, titol: amb una part del nom o /recomanarpelis ajuda.';
+  if (!candidats.length) return nota + 'No he trobat coincidències amb tots els filtres. Prova de treure’n un o escriu /recomanarpelis ajuda.';
+  // D’entre les obres afins, varia també l’ordre quan no es demana una llista fixa.
+  const millors = candidats.slice(0, base && !f.fix ? Math.max(f.quantitat, 12) : f.quantitat);
+  if (!f.fix && base) millors.sort((a, b) => a.ordre - b.ordre);
+  return nota + millors.slice(0, f.quantitat).map(({p, motiu}) => {
+    const titol = p.noms[0] + ' (' + p.any + ')';
+    const dades = [p.directors.slice(0, 2).join(' i '), p.paisos.slice(0, 2).join(', '),
+      p.minuts && p.minuts + ' min', f.idioma && p.idiomes.join(', '),
+      p.generes.join(', ')].filter(Boolean).join(' · ');
+    return [titol, dades, motiu, 'https://www.wikidata.org/wiki/' + p.id].filter(Boolean).join('\n');
+  }).join('\n\n');
 }
 
 function cercarPaginesPelis_(cerca, limit, fins) {
@@ -2683,3 +3352,492 @@ function felicitarSiToca_(props, config, perMinut) {
   });
   props.setProperties({ULTIMO_AVISO: marca, DARRERA_FELICITACIO: felicitacio.index});
 }
+
+// Dades compactes del catàleg. Regenera-les amb tools/cataleg.py.
+const SIGNATURES_CATALEG = [
+  "697b01c207667c5eef8bb21df334bfd3c714e6b2f2e0b90334cff0e521e90fe3",
+  "aa363107ebcdd5602b5bc40158cfa7fede4cfc88919b2d653009823d4238f7f1",
+  "e98e44843c81a1f8df1e3f6569eede0c8ea691eccbd8c8e367e486610493f980",
+  "9de23da4fa5db35174d45849243a416e37c7932fefd5afbf988e05b9aa51b1c7",
+  "a8b37756937644172c432d21082a06c0b435a87b53e61db204c68580fa855bf2",
+  "082c2d6b6f21993dc25a92629d12e8ff043779fce185ed58d3eb10aedd80b29c",
+  "3ffb63d4233b13b456c015245c8946406257dd8e2138dd1beed52472b8c88d35",
+  "39d6551daede5cf471820513cb74c481181a00b72c8f94be994eef1c7cb4f113",
+  "11e90b51cad0ed55afaeeeb374f11b91b489a9be35433102c4db212d239ab96b",
+  "7309c744a84cd16685c71703741d4e3dcea86570c8382aac563c76f362237140",
+  "5dbf64b0bfc7f3023b9714b39533d3b255c314511a631983073822a04a6b3510",
+  "76cb8157f6a19b7d86eeed4c26f95b8128afe8e3f27c8d383b549bc053845372",
+  "ba0e330776e533bd7fad3b0c0ae42ac14343eb5a26d0d5184dcb7ee5f3d073a2",
+  "6a0cd0450dba5fc639eea0203cf62e8bb8757511cf9c37337d41458005619d80",
+  "8cc69da9b3b008aaf4a398395eaec7e57ab150ae2f7744b3df151a9bd88e25de",
+  "72e8d73137dd7a14cab10b3defba6462d3c72be1e0a98e3ae95052b7331f8025"
+];
+const RESERVA_CATALEG = [
+  "Q102225\t2005\tHarry Potter and the Goblet of Fire|Harry Potter i el calze de foc|Harry Potter y el cáliz de fuego\taventures|fantasia|familiar\tEstats Units|Regne Unit\tMike Newell\t151\t90\tanglès",
+  "Q102235\t2007\tHarry Potter and the Order of the Phoenix|Harry Potter i l'orde del Fènix|Harry Potter y la Orden del Fénix\tfantasia|familiar\tEstats Units|Regne Unit\tDavid Yates\t133\t89\tanglès",
+  "Q102244\t2002\tHarry Potter and the Chamber of Secrets|Harry Potter i la cambra secreta|Harry Potter y la cámara secreta\taventures|fantasia|familiar\tEstats Units|Regne Unit\tChris Columbus\t161\t94\tanglès",
+  "Q102438\t2001\tHarry Potter and the Philosopher's Stone|Harry Potter i la pedra filosofal|Harry Potter y la piedra filosofal\taventures|fantasia|familiar\tEstats Units|Regne Unit\tChris Columbus\t152\t99\tanglès",
+  "Q102448\t2004\tHarry Potter and the Prisoner of Azkaban|Harry Potter i el pres d'Azkaban|Harry Potter y el prisionero de Azkaban\taventures|fantasia|familiar\tEstats Units|Regne Unit\tAlfonso Cuarón\t141\t90\tanglès",
+  "Q102754\t1962\tDr. No|Agent 007 contra el Dr. No\tacció|thriller|aventures|espies\tRegne Unit\tTerence Young\t105\t76\tanglès",
+  "Q103372692\t2021\tEncanto\tmusical|fantasia|animació\tColòmbia|Estats Units\tByron Howard|Charise Castro Smith|Jared Bush\t109\t94\tanglès",
+  "Q103474\t1968\t2001: A Space Odyssey|2001: una odissea de l'espai\taventures|ciència-ficció|misteri\tEstats Units|Regne Unit\tStanley Kubrick\t143\t90\tanglès",
+  "Q10350033\t2017\tPirates of the Caribbean: Dead Men Tell no Tales|Pirates del Carib: La venjança de Salazar|Piratas del Caribe: La venganza de Salazar\tcomèdia|aventures|fantasia\tEstats Units\tEspen Sandberg|Joachim Rønning\t129\t64\tanglès",
+  "Q103569\t1979\tAlien|Alien, el octavo pasajero\tacció|thriller|terror|aventures|ciència-ficció|fantasia|misteri|monstres\tEstats Units|Regne Unit\tRidley Scott\t117\t84\tanglès",
+  "Q104123\t1994\tPulp Fiction\tdrama|comèdia|acció|thriller|policíac|independent|negre|satíric\tEstats Units\tQuentin Tarantino\t154\t107\tanglès",
+  "Q104137\t1992\tUnforgiven|Sense perdó\tdrama|policíac|western\tEstats Units\tClint Eastwood\t130\t64\tanglès",
+  "Q104814\t1986\tAliens|Aliens, el regreso\tacció|thriller|terror|aventures|ciència-ficció|bèl·lic|monstres\tEstats Units\tJames Cameron\t137\t69\tanglès",
+  "Q104845027\t2022\tTurning Red|Red\tcomèdia|aventures|fantasia|familiar|animació\tEstats Units\tDomee Shi\t100\t64\tanglès",
+  "Q104905\t2008\tWALL-E\tcomèdia|romanç|aventures|ciència-ficció|familiar|animació|distopia\tEstats Units\tAndrew Stanton\t98\t97\tanglès",
+  "Q105031\t1990\tHome Alone|Sol a casa\tcomèdia|aventures|familiar|Nadal\tEstats Units\tChris Columbus\t103\t82\tanglès",
+  "Q105387\t1996\tIndependence Day|Dia de la independencia\tacció|thriller|aventures|ciència-ficció\tEstats Units\tRoland Emmerich\t145\t71\tanglès",
+  "Q105598\t1988\tDie Hard\tacció|thriller|Nadal|atracaments\tEstats Units\tJohn McTiernan\t131\t78\tanglès",
+  "Q105624\t2002\tThe Bourne Identity\tacció|thriller|misteri|espies|polític\tAlemanya|Estats Units|Txèquia\tDoug Liman\t119\t62\tanglès",
+  "Q105702\t1964\tDr. Strangelove|Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb\tcomèdia|bèl·lic|satíric\tEstats Units|Regne Unit\tStanley Kubrick\t102\t72\tanglès",
+  "Q106182\t2000\tX-Men\tacció|thriller|ciència-ficció|fantasia|superherois\tEstats Units\tBryan Singer\t104\t64\tanglès",
+  "Q106316\t1989\tDead Poets Society|El club dels poetes morts\tdrama|juvenil\tEstats Units\tPeter Weir\t123\t86\tanglès",
+  "Q106428\t1995\tApollo 13|Apolo 13\tdrama|aventures|històric\tEstats Units\tRon Howard\t134\t64\tanglès",
+  "Q106440\t1964\tGoldfinger\tacció|espies\tEstats Units|Regne Unit\tGuy Hamilton\t109\t66\tanglès",
+  "Q106506\t1997\tThe Fifth Element|El cinquè element|El quinto elemento\tcomèdia|acció|aventures|ciència-ficció|fantasia|distopia\tFrança\tLuc Besson\t126\t64\tanglès",
+  "Q106571\t1963\tFrom Russia with Love|Des de Rússia amb amor|Desde Rusia con amor\tacció|espies\tRegne Unit\tTerence Young\t115\t64\tanglès",
+  "Q1068375\t2000\tThe Filth and the Fury\tdocumental|música\tRegne Unit\tJulien Temple\t108\t12\tanglès",
+  "Q107226\t2007\tThe Bourne Ultimatum|L'ultimàtum de Bourne\tacció|thriller|misteri|espies\tAlemanya|Estats Units\tPaul Greengrass\t115\t63\tanglès",
+  "Q107270\t2003\tLost in Translation\tdrama|comèdia|romanç|independent\tEstats Units|Japó\tSofia Coppola\t97\t69\talemany|anglès|francès|japonès",
+  "Q108297\t1960\tSpartacus|Espàrtac|Espartaco\tdrama|acció|romanç|biografia|bèl·lic|històric\tEstats Units\tStanley Kubrick\t198\t67\tanglès",
+  "Q108839994\t2023\tOppenheimer\tdrama|thriller|biografia|històric\tEstats Units|Regne Unit\tChristopher Nolan\t180\t81\tanglès",
+  "Q109116\t1940\tThe Great Dictator|El gran dictador\tdrama|comèdia|bèl·lic|satíric|polític\tEstats Units\tCharles Chaplin\t125\t81\tanglès",
+  "Q109135\t1996\tTrainspotting\tdrama|policíac|independent\tRegne Unit\tDanny Boyle\t93\t63\tanglès",
+  "Q109331\t1989\tBack to the Future Part II|Retorn al futur 2|Back to the Future II\tcomèdia|ciència-ficció|juvenil|distopia\tEstats Units\tRobert Zemeckis\t108\t72\tanglès",
+  "Q11252497\t2016\tBad Cat\tcomèdia|acció|aventures|familiar|animació\tTurquia\tMehmet Kurtuluş\t85\t121\tturc",
+  "Q1151392\t1914\tKid Auto Races at Venice\tcomèdia|mut|curt\tEstats Units\tHenry Lehrman\t6\t35\tanglès",
+  "Q11618\t1977\tEraserhead\tdrama|thriller|terror|fantasia|independent|experimental\tEstats Units\tDavid Lynch\t89\t51\tanglès",
+  "Q11621\t1982\tE.T. the Extra-Terrestrial|ET, l'extraterrestre|E.T., el extraterrestre\tdrama|ciència-ficció|familiar\tEstats Units\tSteven Spielberg\t115\t69\tanglès",
+  "Q116764712\t2025\tZootopia 2|Zootròpolis 2\tcomèdia|aventures|familiar|animació\tEstats Units\tByron Howard|Jared Bush\t108\t65\tanglès",
+  "Q116852\t1989\tBatman\tacció|negre|superherois\tEstats Units|Regne Unit\tTim Burton\t126\t65\tanglès",
+  "Q116928\t2009\tThe Twilight Saga: New Moon|Lluna nova\tdrama|acció|romanç|terror|fantasia|juvenil|vampirs\tEstats Units\tChris Weitz\t130\t62\tanglès",
+  "Q12018\t1963\t8½|Fellini 8 ½\tdrama|comèdia|fantasia\tFrança|Itàlia\tFederico Fellini\t138\t62\titalià",
+  "Q1201853\t2013\tThor: The Dark World\tacció|aventures|ciència-ficció|fantasia|superherois\tEstats Units\tAlan Taylor\t112\t68\tanglès",
+  "Q123742\t2008\tCloverfield\tdocumental|acció|thriller|aventures|ciència-ficció|fantasia|monstres\tEstats Units\tMatt Reeves\t85\t45\tanglès",
+  "Q1242182\t1967\tDont Look Back\tdocumental|música\tEstats Units\tDonn Alan Pennebaker\t96\t16\tanglès",
+  "Q125076\t2008\tSlumdog Millionaire\tdrama|romanç|policíac|juvenil\tRegne Unit\tDanny Boyle|Loveleen Tandan\t120\t90\tanglès|hindi",
+  "Q126796\t2012\tBrave|Brave (Indomable)\tdrama|comèdia|fantasia|animació|juvenil\tEstats Units\tBrenda Chapman|Mark Andrews|Steve Purcell\t94\t78\tanglès",
+  "Q127367\t2001\tThe Lord of the Rings: The Fellowship of the Ring|El Senyor dels Anells: La Germandat de l'Anell|El Señor de los Anillos: la Comunidad del Anillo\tacció|aventures|fantasia\tEstats Units|Nova Zelanda\tPeter Jackson\t228\t97\tanglès",
+  "Q128518\t2000\tGladiator\tdrama|acció|aventures|històric\tEstats Units|Regne Unit\tRidley Scott\t155\t108\tanglès",
+  "Q129193\t2008\tKung Fu Panda\tcomèdia|acció|aventures|familiar|animació|arts marcials\tEstats Units\tJohn Stevenson|Mark Osborne\t92\t87\tanglès",
+  "Q13091172\t2014\tBig Hero 6\tacció|ciència-ficció|fantasia|animació|juvenil\tEstats Units\tChris Williams|Don Hall\t102\t83\tanglès",
+  "Q131074\t2003\tThe Lord of the Rings: The Return of the King|El Senyor dels Anells: El retorn del rei|El Señor de los Anillos: el retorno del Rey\taventures|fantasia\tEstats Units|Nova Zelanda\tPeter Jackson\t263\t93\tanglès",
+  "Q131390\t2007\t300\tdrama|acció|bèl·lic\tEstats Units\tZack Snyder\t116\t83\tanglès",
+  "Q131547207\t2026\tThe Odyssey|L'Odissea|La Odisea\tacció|aventures|fantasia|històric\tEstats Units|Regne Unit\tChristopher Nolan\t172\t70\tanglès",
+  "Q132351\t1995\tThe Usual Suspects|Sospitosos habituals\tdrama|acció|thriller|policíac|misteri|negre|atracaments\tEstats Units\tBryan Singer\t106\t68\tanglès",
+  "Q13255497\t2014\tBirdman\tdrama|comèdia|satíric\tEstats Units\tAlejandro González Iñárritu\t119\t74\tanglès",
+  "Q132689\t1942\tCasablanca\tdrama|romanç|bèl·lic|negre\tEstats Units\tMichael Curtiz\t102\t107\tanglès",
+  "Q132863\t2003\tFinding Nemo|Buscant en Nemo|Buscando a Nemo\tcomèdia|aventures|familiar|animació\tEstats Units\tAndrew Stanton|Lee Unkrich\t100\t92\tanglès",
+  "Q133654\t1991\tThe Silence of the Lambs|El silenci dels anyells\tdrama|thriller|policíac|terror|LGBTIQ+|psicològic\tEstats Units\tJonathan Demme\t118\t103\tanglès",
+  "Q13417189\t2014\tInterstellar\tdrama|thriller|aventures|ciència-ficció|distopia\tEstats Units|Regne Unit\tChristopher Nolan\t169\t98\tanglès",
+  "Q134430\t1937\tSnow White and the Seven Dwarfs|La Blancaneu i els set nans\tromanç|musical|fantasia|animació\tEstats Units\tBen Sharpsteen|Bill Cottrell|David Dodd Hand\t83\t121\tanglès",
+  "Q134773\t1994\tForrest Gump\tdrama|comèdia|romanç|històric|esport|juvenil\tEstats Units\tRobert Zemeckis\t142\t138\tanglès",
+  "Q135465\t1950\tRashomon\tdrama|policíac\tJapó\tAkira Kurosawa\t88\t63\tjaponès",
+  "Q13619743\t2015\tMinions|Els Mínions\tcomèdia|familiar|animació|atracaments\tEstats Units\tKyle Balda|Pierre Coffin\t91\t70\tanglès",
+  "Q1392744\t2013\tThe Wolf of Wall Street|El lobo de Wall Street\tdrama|comèdia|policíac|biografia|satíric\tEstats Units\tMartin Scorsese\t180\t75\tanglès",
+  "Q14171368\t2015\tAvengers: Age of Ultron\tciència-ficció|superherois\tEstats Units\tJoss Whedon\t141\t82\tanglès",
+  "Q14320\t2004\tThe Day After Tomorrow|El dia de demà\tacció\tEstats Units\tRoland Emmerich\t123\t66\tanglès",
+  "Q14772351\t2016\tBatman v Superman: Dawn of Justice|Batman contra Superman: L'alba de la justícia|Batman v Superman: El Amanecer De La Justicia\tsuperherois\tEstats Units\tZack Snyder\t182\t65\tanglès",
+  "Q14918344\t2014\tThe Imitation Game\tdrama|biografia|bèl·lic|LGBTIQ+|històric\tEstats Units\tMorten Tyldum\t114\t66\tanglès",
+  "Q15079318\t2014\tThe Theory of Everything|La teoria del tot\tdrama|romanç|biografia|històric\tEstats Units|Japó|Regne Unit\tJames Marsh\t123\t65\tanglès|francès",
+  "Q150804\t2002\tThe Pianist|El pianista\tdrama|musical|biografia|bèl·lic|històric\tAlemanya|Estats Units|França|Polònia\tRoman Polanski\t149\t78\talemany|anglès|francès|rus",
+  "Q151599\t1927\tMetropolis\tdrama|mut|ciència-ficció|distopia\tRepública de Weimar\tFritz Lang\t153\t68\talemany",
+  "Q151895\t1922\tNosferatu|Nosferatu, el vampiro\tdrama|mut|terror|vampirs\tAlemanya\tF. W. Murnau\t94\t60\t",
+  "Q151904\t2006\tCasino Royale\tacció|thriller|policíac|aventures|espies\tAlemanya|Bahames|Estats Units|Itàlia\tMartin Campbell\t144\t71\tanglès",
+  "Q152350\t1925\tBattleship Potemkin|El cuirassat Potiomkin|El acorazado Potemkin\tdrama|mut|històric\tUnió Soviètica\tSerguei Eisenstein\t74\t71\trus",
+  "Q15270647\t2016\tZootopia|Zootròpolis\tcomèdia|acció|policíac|aventures|familiar|animació\tEstats Units\tByron Howard|Jared Bush|Rich Moore\t108\t97\tanglès",
+  "Q152780\t2012\tLife of Pi|La vida d'en Pi\tdrama|aventures|fantasia\tEstats Units\tAng Lee\t127\t73\tanglès|francès|japonès|tàmil",
+  "Q152857\t2004\tDownfall|L'enfonsament|El hundimiento\tdrama|biografia|bèl·lic|històric\tAlemanya|Itàlia|Àustria\tOliver Hirschbiegel\t155\t63\talemany",
+  "Q153484\t2002\tResident Evil\tacció|terror|ciència-ficció|zombis\tAlemanya|França|Regne Unit\tPaul W. S. Anderson\t100\t57\tanglès",
+  "Q153677\t1965\tFor a Few Dollars More|Per qualche dollaro in più\tacció|western\tAlemanya|Alemanya Occidental|Espanya|Itàlia\tSergio Leone\t132\t64\titalià",
+  "Q153723\t2009\tInglourious Basterds|Maleïts malparits|Malditos bastardos\tdrama|comèdia|acció|thriller|aventures|bèl·lic|històric|satíric|polític\tAlemanya|Estats Units\tQuentin Tarantino\t153\t80\talemany|anglès|francès",
+  "Q153882\t2006\tThe Lives of Others|La vida dels altres|La vida de los otros\tdrama|thriller|polític\tAlemanya\tFlorian Henckel von Donnersmarck\t137\t63\talemany",
+  "Q153886\t1920\tThe Cabinet of Dr. Caligari|El gabinet del Dr. Caligari|El gabinete del doctor Caligari\tmut|policíac|terror|fantasia|experimental|psicològic\tAlemanya\tRobert Wiene\t77\t49\talemany",
+  "Q154581\t2002\tGangs of New York\tdrama|acció|policíac|misteri|històric\tAlemanya|Estats Units|Itàlia|Països Baixos\tMartin Scorsese\t167\t68\tanglès",
+  "Q155476\t2001\tThe Fast and the Furious\tacció|thriller|policíac\tEstats Units\tRob Cohen\t106\t67\tanglès",
+  "Q155653\t2001\tSpirited Away|El viatge de Chihiro|El viaje de Chihiro\tdrama|fantasia|familiar|animació|anime|juvenil\tJapó\tHayao Miyazaki\t125\t110\tjaponès",
+  "Q15624215\t2014\tLucy\tdrama|acció|ciència-ficció\tAlemanya|França|Regne Unit|Taiwan\tLuc Besson\t89\t62\tanglès|coreà|francès",
+  "Q156401\t2000\tChicken Run|Chicken Run: Evasió a la granja\tcomèdia|fantasia|familiar|animació\tEstats Units|Regne Unit\tNick Park|Peter Lord\t81\t67\tanglès",
+  "Q15648198\t2014\tWhiplash\tdrama|musical\tEstats Units\tDamien Chazelle\t106\t63\tanglès",
+  "Q156497\t1935\tTriumph of the Will|El triomf de la voluntat|El triunfo de la voluntad\tdocumental\tReich alemany\tLeni Riefenstahl\t114\t46\talemany",
+  "Q1577115\t2010\tWhen You're Strange\tdocumental|biografia|música\tEstats Units\tTom DiCillo\t86\t13\tanglès",
+  "Q160060\t2010\tThe King's Speech|El discurs del rei|El discurso del rey\tdrama|biografia|històric\tRegne Unit\tTom Hooper\t118\t79\tanglès",
+  "Q160071\t2008\tTwilight|Crepuscle|Crepúsculo\tdrama|acció|romanç|terror|fantasia|juvenil|vampirs\tEstats Units\tCatherine Hardwicke\t121\t74\tanglès",
+  "Q160560\t2006\tThe Da Vinci Code|El codi Da Vinci|El código Da Vinci\tdrama|policíac|misteri\tEstats Units\tRon Howard\t148\t70\tanglès|francès|llatí",
+  "Q160618\t2005\tBrokeback Mountain\tdrama|romanç|LGBTIQ+\tEstats Units\tAng Lee\t134\t85\tanglès",
+  "Q161087\t2006\tPirates of the Caribbean: Dead Man's Chest\tcomèdia|acció|aventures|fantasia\tEstats Units\tGore Verbinski\t145\t84\tanglès",
+  "Q161678\t2010\tHarry Potter and the Deathly Hallows – Part 1|Harry Potter i les relíquies de la Mort (Part 1)|Harry Potter y las reliquias de la Muerte: parte 1\tacció|aventures|fantasia\tEstats Units|Regne Unit\tDavid Yates\t147\t83\tanglès|parsel",
+  "Q161687\t2009\tHarry Potter and the Half-Blood Prince|Harry Potter i el misteri del Príncep|Harry Potter y el misterio del príncipe\tfantasia\tEstats Units|Regne Unit\tDavid Yates\t147\t89\tanglès",
+  "Q162255\t1984\tThe Terminator|Terminator\tdrama|acció|thriller|terror|aventures|ciència-ficció|fantasia|independent|negre|distopia|ciberpunk\tEstats Units|Regne Unit\tJames Cameron\t107\t100\tanglès",
+  "Q162729\t1995\tBraveheart\tdrama|acció|biografia|bèl·lic\tEstats Units\tMel Gibson\t177\t92\tanglès",
+  "Q163038\t1960\tPsycho|Psicosi|Psicosis\tdrama|thriller|policíac|terror|LGBTIQ+|misteri|independent|negre|psicològic\tEstats Units\tAlfred Hitchcock\t109\t78\tanglès",
+  "Q163872\t2008\tThe Dark Knight|El cavaller fosc\tdrama|acció|thriller|policíac|negre|superherois\tEstats Units|Regne Unit\tChristopher Nolan\t155\t107\tanglès",
+  "Q164103\t2001\tA Beautiful Mind|Una ment prodigiosa\tdrama|biografia\tEstats Units\tRon Howard\t135\t87\tanglès",
+  "Q164417\t2005\tCorpse Bride|La núvia cadàver\tcomèdia|romanç|terror|musical|fantasia|animació|zombis\tEstats Units|Regne Unit\tMike Johnson|Tim Burton\t76\t59\tanglès",
+  "Q164963\t2002\tThe Lord of the Rings: The Two Towers|El Senyor dels Anells: Les dues torres|El Señor de los Anillos: las dos torres\tacció|aventures|fantasia\tEstats Units|Nova Zelanda\tPeter Jackson\t235\t88\tanglès",
+  "Q165512\t1961\tOne Hundred and One Dalmatians|101 dàlmates|101 dálmatas\tdrama|comèdia|policíac|musical|aventures|fantasia|animació\tEstats Units\tClyde Geronimi|Hamilton Luske|Wolfgang Reitherman\t79\t94\tanglès",
+  "Q165713\t1999\tStar Wars: Episode I – The Phantom Menace|Star Wars: Episodio I - La amenaza fantasma\tacció|aventures|ciència-ficció|fantasia\tEstats Units\tGeorge Lucas\t133\t91\tanglès",
+  "Q165817\t1998\tSaving Private Ryan|Salvem el soldat Ryan|Salvar al soldado Ryan\tdrama|acció|bèl·lic\tEstats Units\tSteven Spielberg\t169\t87\tanglès",
+  "Q166262\t2005\tBatman Begins\tdrama|acció|thriller|policíac|aventures|negre|superherois\tEstats Units|Regne Unit\tChristopher Nolan\t140\t85\tanglès",
+  "Q167726\t1993\tJurassic Park|Parc Juràssic|Parque Jurásico\tacció|thriller|aventures|ciència-ficció\tEstats Units\tSteven Spielberg\t127\t99\tanglès",
+  "Q168154\t1968\tOnce Upon a Time in the West|Fins que li va arribar l'hora|Hasta que llegó su hora\tdrama|acció|western\tEstats Units|Itàlia\tSergio Leone\t171\t63\tanglès|italià",
+  "Q16857406\t2016\tThe Jungle Book|El llibre de la selva|El libro de la selva\tdrama|acció|aventures|fantasia\tEstats Units\tJacobo Calderón|Jon Favreau|Juan Logar Jr.\t107\t63\tanglès",
+  "Q170035\t2007\tRatatouille\tdrama|comèdia|animació|juvenil\tEstats Units|França|Japó\tBrad Bird|Jan Pinkava\t110\t90\tanglès|francès",
+  "Q170564\t1991\tTerminator 2: Judgment Day|Terminator 2|Terminator 2: el juicio final\tdrama|comèdia|acció|thriller|aventures|ciència-ficció|distopia|satíric|ciberpunk\tEstats Units\tJames Cameron\t137\t92\tanglès",
+  "Q171048\t1995\tToy Story\tcomèdia|aventures|fantasia|animació\tEstats Units\tJohn Lasseter\t80\t116\tanglès|castellà",
+  "Q171300\t2009\tThe Princess and the Frog\tdrama|comèdia|romanç|musical|fantasia|animació\tEstats Units\tJohn Musker|Ron Clements\t91\t81\tanglès",
+  "Q171453\t2007\tTransformers\tacció|ciència-ficció\tEstats Units\tMichael Bay\t143\t68\tanglès",
+  "Q171669\t1975\tOne Flew Over the Cuckoo's Nest|Algú va volar sobre el niu del cucut|Alguien voló sobre el nido del cuco\tdrama|comèdia\tEstats Units\tMiloš Forman\t136\t78\tanglès",
+  "Q171861\t2011\tThe Artist|L'artista\tdrama|comèdia|mut|romanç\tBèlgica|França\tMichel Hazanavicius\t100\t73\tanglès",
+  "Q172241\t1994\tThe Shawshank Redemption|Cadena perpètua\tdrama|policíac\tEstats Units\tFrank Darabont\t142\t107\tanglès",
+  "Q172271\t2014\tMaleficent|Maléfica\tdrama|acció|romanç|aventures|fantasia|familiar|juvenil\tEstats Units\tRobert Stromberg\t97\t63\tanglès",
+  "Q172284\t1955\tLady and the Tramp|La dama i el rodamón|La dama y el vagabundo\tcomèdia|romanç|musical|fantasia|animació\tEstats Units\tClyde Geronimi|Hamilton Luske|Wilfred Jackson\t75\t102\tanglès",
+  "Q172837\t1948\tBicycle Thieves|El lladre de bicicletes|Ladri di biciclette\tdrama\tItàlia\tVittorio de Sica\t90\t66\titalià",
+  "Q172975\t2006\tThe Departed|Infiltrats|Los infiltrados\tdrama|thriller|policíac|misteri|negre\tEstats Units|Hong Kong\tMartin Scorsese\t151\t81\tanglès",
+  "Q174284\t1981\tRaiders of the Lost Ark|A la recerca de l'arca perduda\tacció\tEstats Units\tSteven Spielberg\t115\t80\tanglès",
+  "Q174385\t2010\tAlice in Wonderland|Alícia al país de les meravelles|Alicia en el país de las maravillas\tfantasia\tEstats Units|Regne Unit\tTim Burton\t109\t72\tanglès",
+  "Q174555\t2005\tMadagascar\tcomèdia|aventures|familiar|animació\tEstats Units\tEric Darnell|Tom McGrath\t86\t170\tanglès",
+  "Q174811\t2009\tUp\tcomèdia|aventures|fantasia|animació\tEstats Units\tBob Peterson|Peter Docter\t96\t85\tanglès",
+  "Q175038\t1995\t12 Monkeys|Doce monos\tciència-ficció|negre|distopia\tEstats Units\tTerry Gilliam\t131\t65\tanglès",
+  "Q1757288\t2015\tMad Max: Fury Road|Mad Max: fúria a la carretera\tacció|aventures|ciència-ficció|distopia\tAustràlia|Estats Units\tGeorge Miller\t120\t62\tanglès",
+  "Q1765358\t2014\tCaptain America: The Winter Soldier\tacció|aventures|ciència-ficció|superherois\tEstats Units\tAnthony Russo|Joe Russo\t136\t71\tanglès",
+  "Q17738\t1977\tStar Wars: Episode IV – A New Hope|Star Wars episodi IV: Una nova esperança|Star Wars: Episodio IV - Una nueva esperanza\tacció|aventures|ciència-ficció|juvenil\tEstats Units\tGeorge Lucas\t121\t97\tanglès",
+  "Q179215\t1984\tIndiana Jones and the Temple of Doom|Indiana Jones i el temple maleït\tacció|aventures\tEstats Units\tSteven Spielberg\t116\t70\tanglès",
+  "Q179503\t2009\tIce Age: Dawn of the Dinosaurs|Ice Age 3: L'origen dels dinosaures\tcomèdia|aventures|fantasia|familiar|animació|juvenil\tEstats Units\tCarlos Saldanha|Mike Thurmeier\t94\t72\tanglès",
+  "Q179673\t1991\tBeauty and the Beast|La bella i la bèstia|La bella y la bestia\tdrama|comèdia|romanç|musical|fantasia|animació\tEstats Units\tGary Trousdale|Kirk Wise\t84\t100\tanglès",
+  "Q18002795\t2015\tThe Revenant|El renascut\tdrama|thriller|biografia|western\tEstats Units\tAlejandro González Iñárritu\t157\t73\tanglès|arikara",
+  "Q180098\t1959\tBen-Hur\tdrama|acció\tEstats Units\tWilliam Wyler\t222\t78\tanglès",
+  "Q180214\t2010\tBlack Swan\tdrama|thriller|terror|LGBTIQ+|psicològic\tEstats Units\tDarren Aronofsky\t108\t74\tanglès",
+  "Q181069\t2002\tStar Wars: Episode II – Attack of the Clones|Star Wars episodi II: L'atac dels clons|Star Wars: Episodio II - El ataque de los clones\tacció|aventures|ciència-ficció|fantasia\tEstats Units\tGeorge Lucas\t142\t82\tanglès",
+  "Q181086\t1971\tA Clockwork Orange|La taronja mecànica\tdrama|comèdia|acció|thriller|policíac|ciència-ficció|misteri|distopia|satíric\tEstats Units|Regne Unit\tStanley Kubrick\t136\t72\tNadsat|anglès",
+  "Q181540\t2008\tQuantum of Solace\tacció|aventures|espies\tEstats Units|Regne Unit\tMarc Forster\t106\t69\tanglès",
+  "Q18154496\t2015\tSpotlight\tdrama|biografia\tEstats Units\tTom McCarthy\t128\t64\tanglès",
+  "Q181795\t1980\tStar Wars: Episode V – The Empire Strikes Back|Star Wars episodi V: L'Imperi contraataca|Star Wars: Episodio V - El Imperio contraataca\tacció|aventures|ciència-ficció|fantasia\tEstats Units\tIrvin Kershner\t124\t84\tanglès",
+  "Q181803\t1983\tStar Wars: Episode VI – Return of the Jedi|Star Wars episodi VI: El retorn del Jedi\tacció|aventures|ciència-ficció|fantasia\tEstats Units\tRichard Marquand\t134\t83\tanglès",
+  "Q18199330\t2016\tFantastic Beasts and Where to Find Them|Bèsties fantàstiques i on trobar-les|Animales fantásticos y dónde encontrarlos\tdrama|aventures|fantasia|familiar\tEstats Units|Regne Unit\tDavid Yates\t133\t66\tanglès",
+  "Q182153\t2006\tCars\tcomèdia|animació\tEstats Units\tJoe Ranft|John Lasseter\t116\t82\tanglès",
+  "Q182212\t2007\tSpider-Man 3\tdrama|acció|thriller|ciència-ficció|superherois\tEstats Units\tSam Raimi\t139\t68\tanglès",
+  "Q182218\t2012\tThe Avengers\tacció|aventures|ciència-ficció|superherois\tEstats Units\tJoss Whedon\t142\t96\tanglès",
+  "Q182254\t2007\tThe Simpsons Movie|Los Simpson: la película\tcomèdia|acció|aventures|animació\tEstats Units\tDavid Silverman\t87\t75\tanglès",
+  "Q182373\t2008\tIndiana Jones and the Kingdom of the Crystal Skull|Indiana Jones i el regne de la calavera de cristall|Indiana Jones y el reino de la calavera de cristal\tacció|aventures\tEstats Units\tSteven Spielberg\t123\t65\tanglès|quítxua|rus",
+  "Q182692\t1979\tApocalypse Now\tdrama|acció|thriller|terror|aventures|bèl·lic|satíric|psicològic\tEstats Units\tFrancis Ford Coppola\t202\t85\tanglès",
+  "Q182944\t1998\tShakespeare in Love\tdrama|comèdia|romanç|biografia\tEstats Units|Regne Unit\tJohn Madden\t123\t72\tanglès",
+  "Q183063\t1999\tThe Sixth Sense|El sisè sentit\tdrama|thriller|terror|misteri|psicològic\tEstats Units\tM. Night Shyamalan\t107\t68\tanglès",
+  "Q183066\t2008\tThe Hurt Locker|En terra hostil\tdrama|acció|thriller|bèl·lic|independent\tEstats Units\tKathryn Bigelow\t131\t69\tanglès",
+  "Q183081\t2007\tNo Country for Old Men\tdrama|acció|thriller|policíac|aventures|western|misteri|negre|psicològic\tEstats Units\tEthan Coen|Joel Coen\t122\t79\tanglès",
+  "Q183239\t2008\tThe Curious Case of Benjamin Button|El curiós cas de Benjamin Button|El curioso caso de Benjamin Button\tdrama|romanç|fantasia\tEstats Units\tDavid Fincher\t166\t63\tanglès",
+  "Q183555\t2011\tPirates of the Caribbean: On Stranger Tides\tcomèdia|acció|terror|aventures|fantasia|zombis\tEstats Units\tRob Marshall\t136\t74\tanglès",
+  "Q18406872\t2016\tDoctor Strange\tacció|aventures|ciència-ficció|fantasia|superherois\tEstats Units\tScott Derrickson\t115\t73\tanglès",
+  "Q18407\t1960\tLa Dolce Vita\tdrama|comèdia\tFrança|Itàlia\tFederico Fellini\t174\t62\tanglès|italià",
+  "Q18407657\t2016\tCaptain America: Civil War\tsuperherois\tEstats Units\tAnthony Russo|Joe Russo\t147\t71\tanglès",
+  "Q184255\t2004\tMillion Dollar Baby\tdrama|esport\tEstats Units\tClint Eastwood\t132\t73\tanglès",
+  "Q184605\t2009\t2012\tciència-ficció\tCanadà|Estats Units\tRoland Emmerich\t158\t73\tanglès|francès|tibetà|xinès",
+  "Q184701\t1970\tThe Aristocats|Els Aristogats|Los Aristogatos\tcomèdia|romanç|musical|fantasia|familiar|animació\tEstats Units\tWolfgang Reitherman\t78\t82\tanglès",
+  "Q184768\t1974\tThe Godfather Part II|El Padrí II\tdrama|acció|thriller|policíac|misteri|històric\tEstats Units\tFrancis Ford Coppola\t202\t86\tanglès|sicilià",
+  "Q184843\t1982\tBlade Runner\tdrama|acció|thriller|policíac|ciència-ficció|negre|distopia|ciberpunk\tEstats Units|Hong Kong\tRidley Scott\t116\t85\tanglès",
+  "Q18486021\t2017\tStar Wars: Episode VIII – The Last Jedi|Star Wars episodi VIII: Els últims Jedi|Star Wars: Episodio VIII - Los últimos Jedi\tacció|aventures|ciència-ficció|fantasia\tEstats Units\tRian Johnson\t152\t62\tanglès",
+  "Q18517638\t2019\tToy Story 4\tcomèdia|acció|aventures|fantasia|familiar|animació\tEstats Units\tJosh Cooley\t100\t76\tanglès|anglès americà",
+  "Q18547944\t2015\tThe Martian|Marte\tdrama|acció|aventures|ciència-ficció\tEstats Units\tRidley Scott\t141\t72\tanglès",
+  "Q185658\t1989\tIndiana Jones and the Last Crusade|Indiana Jones i l'última croada|Indiana Jones y la última cruzada\tcomèdia|acció|aventures\tEstats Units\tSteven Spielberg\t127\t68\tanglès",
+  "Q185888\t2010\tThe Social Network|La xarxa social\tdrama|biografia\tEstats Units\tDavid Fincher\t121\t74\tanglès",
+  "Q18602670\t2015\tSpectre\tacció|thriller|aventures|espies\tEstats Units|Regne Unit\tSam Mendes\t148\t71\talemany|anglès",
+  "Q18604504\t2016\tSuicide Squad|L'esquadró suïcida|Escuadrón suicida\tacció|aventures|ciència-ficció|fantasia|superherois\tEstats Units\tDavid Ayer\t123\t66\tanglès",
+  "Q186323\t2006\tBorat|Borat: Aprenentatges culturals a Amèrica per fer contribució a la gloriosa nació del Kazakhstan|Borat: lecciones culturales de Estados Unidos para beneficio de la gloriosa nación de Kazajistán\tcomèdia|satíric\tEstats Units|Regne Unit\tLarry Charles\t84\t67\tanglès",
+  "Q186341\t1980\tThe Shining|El resplandor\tdrama|thriller|terror|misteri|psicològic\tEstats Units|Regne Unit\tStanley Kubrick\t144\t75\tanglès",
+  "Q18647981\t2016\tMoana|Vaiana\tdrama|comèdia|acció|musical|aventures|animació\tEstats Units\tChris Williams|Don Hall|John Musker\t107\t90\tanglès",
+  "Q186572\t1997\tPrincess Mononoke|La princesa Mononoke\tdrama|acció|fantasia|bèl·lic|animació|anime|juvenil\tJapó\tHayao Miyazaki\t128\t73\tjaponès",
+  "Q186587\t2004\tTroy|Troia|Troya\tdrama|acció|bèl·lic\tEstats Units|Malta|Regne Unit\tWolfgang Petersen\t163\t75\tanglès",
+  "Q187266\t1999\tToy Story 2\tcomèdia|fantasia|animació\tEstats Units\tAsh Brannon|John Lasseter|Lee Unkrich\t92\t89\tanglès",
+  "Q187278\t2010\tToy Story 3\tdrama|comèdia|animació\tEstats Units\tLee Unkrich\t102\t86\tanglès|castellà",
+  "Q187726\t2001\tMonsters, Inc.\tcomèdia|fantasia|familiar|animació|monstres\tEstats Units\tDavid Silverman|Lee Unkrich|Peter Docter\t92\t88\tanglès",
+  "Q188000\t2004\tCrash\tdrama|policíac\tAlemanya|Estats Units\tPaul Haggis\t115\t63\tanglès",
+  "Q188035\t2006\tApocalypto\tdrama|històric\tEstats Units|Mèxic\tMel Gibson\t139\t66\tyukatek",
+  "Q188439\t2010\tTangled|Embolicats|Enredados\tcomèdia|musical|fantasia|animació|juvenil\tEstats Units\tByron Howard|Nathan Greno\t100\t92\tanglès",
+  "Q188474\t2008\tMadagascar: Escape 2 Africa|Madagascar 2|Madagascar 2: Escape de África\tcomèdia|familiar|animació\tEstats Units\tEric Darnell|Tom McGrath\t89\t74\tanglès",
+  "Q188652\t1976\tRocky\tdrama|acció|esport\tEstats Units\tJohn G. Avildsen\t119\t72\tanglès",
+  "Q188718\t1957\tThe Bridge on the River Kwai|El pont del riu Kwai|El puente sobre el río Kwai\tdrama|bèl·lic\tEstats Units|Regne Unit\tDavid Lean\t156\t72\tanglès",
+  "Q188845\t1988\tRain Man\tdrama|comèdia\tEstats Units\tBarry Levinson\t128\t75\tanglès",
+  "Q189330\t2012\tThe Dark Knight Rises|El cavaller fosc: la llegenda reneix\tdrama|acció|thriller|policíac|superherois\tEstats Units|Regne Unit\tChristopher Nolan\t164\t71\tanglès",
+  "Q189505\t1975\tJaws|Tauró|Tiburón\tthriller|terror|aventures|ciència-ficció\tEstats Units\tSteven Spielberg\t130\t72\tanglès",
+  "Q189540\t1954\tSeven Samurai|Els set samurais|Los siete samuráis\tdrama|acció|aventures|històric\tJapó\tAkira Kurosawa\t207\t74\tjaponès",
+  "Q189600\t2003\tThe Matrix Reloaded|Matrix Reloaded\tacció|thriller|ciència-ficció|arts marcials|superherois|distopia|ciberpunk\tEstats Units\tLana Wachowski|Lilly Wachowski\t138\t66\tanglès",
+  "Q189875\t1951\tAlice in Wonderland|Alícia al país de les meravelles|Alicia en el país de las maravillas\tmusical|aventures|fantasia|familiar|animació|juvenil\tEstats Units\tClyde Geronimi|Hamilton Luske|Wilfred Jackson\t75\t77\tanglès",
+  "Q189889\t2002\tChicago\tdrama|comèdia|policíac|musical\tAlemanya|Canadà|Estats Units\tRob Marshall\t113\t64\tanglès",
+  "Q190050\t1999\tFight Club|Club de lluita\tdrama|thriller|psicològic\tAlemanya|Estats Units\tDavid Fincher\t139\t102\tanglès",
+  "Q190086\t1959\tSome Like It Hot|Ningú no és perfecte\tdrama|comèdia|romanç|policíac|musical|LGBTIQ+\tEstats Units\tBilly Wilder\t120\t81\tanglès",
+  "Q190135\t1989\tThe Little Mermaid|La Sireneta|La sirenita\tdrama|romanç|musical|fantasia|familiar|animació\tEstats Units\tJohn Musker|Ron Clements\t83\t116\tanglès",
+  "Q190145\t2004\tSpider-Man 2\tdrama|acció|thriller|ciència-ficció|superherois\tEstats Units\tSam Raimi\t122\t70\tanglès",
+  "Q190525\t2000\tMemento\tdrama|thriller|policíac|terror|misteri|negre\tEstats Units\tChristopher Nolan\t113\t72\tanglès",
+  "Q190588\t2003\tLove Actually\tcomèdia|romanç|Nadal\tEstats Units|França|Regne Unit\tRichard Curtis\t135\t69\tanglès",
+  "Q190643\t1986\tPlatoon\tdrama|acció|bèl·lic\tEstats Units|Filipines\tOliver Stone\t118\t67\tanglès",
+  "Q19069\t1960\tThe Magnificent Seven|Els set magnífics|Los siete magníficos\tdrama|acció|western\tEstats Units\tJohn Sturges\t128\t62\tanglès",
+  "Q19089\t1995\tGoldenEye\tacció|thriller|espies\tEstats Units|Regne Unit\tMartin Campbell\t130\t68\tanglès",
+  "Q19090\t1973\tRobin Hood\tcomèdia|musical|fantasia|familiar|animació\tEstats Units\tWolfgang Reitherman\t83\t87\tanglès",
+  "Q190908\t1995\tSeven\tdrama|acció|thriller|policíac|terror|misteri|independent|negre|psicològic\tEstats Units\tDavid Fincher\t127\t73\tanglès",
+  "Q190910\t2006\tIce Age: The Meltdown|Ice Age 2: El desglaç\tcomèdia|aventures|fantasia|familiar|animació\tEstats Units\tCarlos Saldanha\t86\t70\tanglès",
+  "Q190956\t1984\tAmadeus\tdrama|musical|biografia|històric\tEstats Units\tMiloš Forman\t161\t73\tanglès",
+  "Q191040\t2005\tMr. & Mrs. Smith|El senyor i la senyora Smith|Sr. y Sra. Smith\tcomèdia|acció|romanç\tEstats Units\tDoug Liman\t126\t64\tanglès",
+  "Q191753\t1950\tCinderella|La Ventafocs|La Cenicienta\tdrama|romanç|musical|fantasia|familiar|animació\tEstats Units\tClyde Geronimi|Hamilton Luske|Wilfred Jackson\t74\t104\tanglès",
+  "Q191803\t1998\tThe Lion King II: Simba's Pride\tromanç|musical|animació|juvenil\tAustràlia|Estats Units\tDarrell Rooney\t81\t63\tanglès",
+  "Q192115\t2005\tSin City\tdrama|acció|thriller|policíac|aventures|misteri|negre\tEstats Units\tFrank Miller|Quentin Tarantino|Robert Rodriguez\t124\t63\tanglès",
+  "Q192212\t2011\tCars 2\tacció|policíac|animació|espies\tEstats Units\tBrad Lewis|John Lasseter\t107\t62\tanglès",
+  "Q192686\t2012\tPrometheus\tacció|thriller|terror|aventures|ciència-ficció|monstres\tEstats Units|Regne Unit\tRidley Scott\t124\t65\tanglès",
+  "Q192724\t2008\tIron Man\tacció|aventures|ciència-ficció|superherois\tEstats Units\tJon Favreau\t126\t84\tanglès",
+  "Q192934\t2009\tAngels & Demons|Àngels i dimonis|Ángeles y demonios\tdrama|policíac|misteri\tEstats Units|Itàlia\tRon Howard\t146\t62\talemany|anglès",
+  "Q193066\t1961\tBreakfast at Tiffany's|Esmorzar amb diamants\tdrama|comèdia|romanç\tEstats Units\tBlake Edwards\t110\t62\tanglès",
+  "Q19347291\t2016\tDeadpool\tcomèdia|acció|superherois|satíric\tEstats Units\tTim Miller\t108\t72\tanglès",
+  "Q19355\t1997\tLife Is Beautiful|La vida és bella\tdrama|comèdia\tItàlia\tRoberto Benigni\t116\t80\talemany|italià",
+  "Q193570\t1950\tSunset Boulevard\tdrama|negre\tEstats Units\tBilly Wilder\t110\t62\tanglès",
+  "Q193577\t1979\tKramer vs. Kramer|Kramer contra Kramer\tdrama\tEstats Units\tRobert Benton\t100\t63\tanglès",
+  "Q193695\t1939\tThe Wizard of Oz|El màgic d'Oz|El mago de Oz\tdrama|musical|aventures|fantasia|familiar\tEstats Units\tKing Vidor|Victor Fleming\t98\t67\tanglès",
+  "Q193835\t1997\tGood Will Hunting\tdrama|romanç|juvenil\tEstats Units\tGus Van Sant\t126\t70\tanglès",
+  "Q199839\t1967\tThe Jungle Book|El llibre de la selva|El libro de la selva\tcomèdia|musical|animació\tEstats Units\tWolfgang Reitherman\t78\t94\tanglès",
+  "Q20001199\t2017\tGuardians of the Galaxy Vol. 2|Guardianes de la Galaxia Vol. 2\tcomèdia|aventures|ciència-ficció\tEstats Units\tJames Gunn\t136\t67\tanglès",
+  "Q200299\t1950\tAll About Eve|Tot sobre Eva|Eva al desnudo\tdrama|comèdia\tEstats Units\tJoseph L. Mankiewicz\t138\t68\tanglès",
+  "Q200396\t2009\tSherlock Holmes\tacció|thriller|policíac|aventures|misteri\tAlemanya|Austràlia|Estats Units|Regne Unit\tGuy Ritchie\t128\t67\tanglès",
+  "Q200804\t1987\tPredator|Depredador\tacció|thriller|terror|aventures|ciència-ficció|monstres\tEstats Units\tJohn McTiernan\t107\t66\tanglès|castellà|rus",
+  "Q200873\t1997\tThe Lost World: Jurassic Park|El món perdut: Jurassic Park\tacció|aventures|ciència-ficció\tEstats Units\tSteven Spielberg\t128\t65\tanglès",
+  "Q201215\t1964\tMy Fair Lady\tdrama|comèdia|romanç|musical\tEstats Units\tGeorge Cukor\t171\t62\tanglès",
+  "Q201293\t1953\tRoman Holiday|Vacances a Roma|Vacaciones en Roma\tdrama|comèdia|romanç\tEstats Units\tWilliam Wyler\t118\t70\tanglès",
+  "Q201674\t1978\tThe Deer Hunter|El caçador\tdrama|bèl·lic\tEstats Units\tMichael Cimino\t185\t64\tanglès|francès|rus",
+  "Q201687\t2008\tMilk|Em dic Harvey Milk\tdrama|biografia|LGBTIQ+\tEstats Units\tGus Van Sant\t128\t62\tanglès americà",
+  "Q201924\t2004\tThe Aviator|L'aviador|El aviador\tdrama|thriller|aventures|biografia|històric\tEstats Units\tMartin Scorsese\t170\t65\tanglès",
+  "Q202211\t1982\tGandhi\tdrama|biografia|històric\tRegne Unit|Índia\tRichard Attenborough\t185\t69\tanglès",
+  "Q202326\t1990\tThe Godfather Part III|El Padrí III\tdrama|thriller|policíac|misteri\tEstats Units\tFrancis Ford Coppola\t162\t76\tanglès",
+  "Q202371\t1990\tThe Rescuers Down Under\tdrama|comèdia|policíac|aventures|fantasia|animació\tEstats Units\tHendel Butoy|Mike Gabriel\t77\t75\tanglès",
+  "Q202508\t1999\tThe Mummy\tcomèdia|acció|terror|fantasia\tEstats Units\tStephen Sommers\t124\t71\tanglès|egipci|àrab",
+  "Q202548\t1958\tVertigo|Vertigen\tdrama|romanç|thriller|misteri|psicològic\tEstats Units\tAlfred Hitchcock\t128\t66\tanglès",
+  "Q20382729\t2016\tArrival|La Llegada\tdrama|thriller|ciència-ficció|misteri\tEstats Units\tDenis Villeneuve\t116\t66\tanglès",
+  "Q204191\t1946\tIt's a Wonderful Life|Que bonic que és viure|Qué bello es vivir\tdrama|comèdia|romanç|fantasia|Nadal\tEstats Units\tFrank Capra\t125\t70\tanglès",
+  "Q204212\t1940\tRebecca\tdrama|romanç|thriller|misteri|psicològic\tEstats Units\tAlfred Hitchcock\t126\t63\tanglès",
+  "Q20456\t1990\tDances with Wolves|Ballant amb llops\tdrama|aventures|bèl·lic|western\tEstats Units\tKevin Costner\t236\t70\tanglès",
+  "Q204662\t1963\tThe Sword in the Stone\tmusical|fantasia|animació|juvenil\tEstats Units\tWolfgang Reitherman\t75\t71\tanglès",
+  "Q204670\t2006\tAn Inconvenient Truth|Una verdad incómoda\tdocumental\tEstats Units\tDavis Guggenheim\t100\t49\tanglès",
+  "Q20502242\t2017\tWonder Woman\tdrama|acció|aventures|fantasia|bèl·lic|superherois\tEstats Units\tPatty Jenkins\t141\t71\tanglès",
+  "Q205028\t2010\tIron Man 2\tacció|aventures|ciència-ficció|superherois\tEstats Units\tJon Favreau\t124\t74\tanglès",
+  "Q206124\t2011\tMidnight in Paris\tcomèdia|romanç|ciència-ficció|fantasia\tEspanya|Estats Units\tWoody Allen\t94\t64\tanglès|francès",
+  "Q206388\t1984\tOnce Upon a Time in America|Hi havia una vegada a Amèrica|Érase una vez en América\tdrama|documental|acció|thriller|policíac|històric\tEstats Units|França|Itàlia\tSergio Leone\t229\t63\tanglès",
+  "Q206576\t2011\tHugo\tdrama|aventures|misteri\tEstats Units|Regne Unit\tMartin Scorsese\t126\t63\tanglès",
+  "Q207130\t2003\tThe Last Samurai|L'últim samurai|El último samurái\tdrama|acció|aventures|bèl·lic|històric\tEstats Units|Japó\tEdward Zwick\t154\t65\tanglès",
+  "Q20751338\t2016\tRock Dog\tcomèdia|musical|aventures|familiar|animació\tEstats Units|República Popular de la Xina\tAsh Brannon\t80\t80\tanglès|mandarí|xinès",
+  "Q207536\t2003\tThe Matrix Revolutions|Matrix Revolutions\tacció|ciència-ficció|arts marcials|superherois|ciberpunk\tAustràlia|Estats Units\tLana Wachowski|Lilly Wachowski\t129\t65\tanglès",
+  "Q207659\t1996\tSpace Jam\tcomèdia|acció|fantasia|familiar|animació|esport\tEstats Units\tBruce W. Smith|Joe Pytka|Tony Cervone\t87\t59\tanglès",
+  "Q207698\t2005\tKingdom of Heaven|El regne del cel\tdrama|acció|bèl·lic|històric\tAlemanya|Estats Units|Regne Unit\tRidley Scott\t190\t67\tanglès",
+  "Q207921\t1981\tChariots of Fire|Carros de foc\tdrama|biografia|històric|esport\tAustràlia|Regne Unit\tHugh Hudson\t122\t61\tanglès|francès",
+  "Q208108\t2002\tCatch Me If You Can|Atrápame si puedes\tdrama|comèdia|policíac|biografia|atracaments\tEstats Units\tSteven Spielberg\t140\t76\tanglès",
+  "Q208263\t1999\tThe Green Mile|La milla verda\tdrama|fantasia\tEstats Units\tFrank Darabont\t189\t79\tanglès",
+  "Q208266\t1985\tOut of Africa\tdrama|romanç|aventures|biografia\tEstats Units\tSydney Pollack\t160\t63\tanglès",
+  "Q208269\t2004\tEternal Sunshine of the Spotless Mind|Oblida't de mi\tdrama|comèdia|romanç|ciència-ficció|fantasia\tEstats Units\tMichel Gondry\t104\t67\tanglès",
+  "Q20856802\t2016\tLa La Land\tdrama|comèdia|romanç|musical\tEstats Units\tDamien Chazelle\t128\t75\tanglès",
+  "Q208572\t1998\tAmerican History X\tdrama|policíac|independent\tEstats Units\tTony Kaye\t114\t64\tanglès",
+  "Q208696\t1999\tTarzan\tdrama|comèdia|musical|aventures|familiar|animació\tEstats Units\tChris Buck|Kevin Lima\t88\t77\tanglès",
+  "Q209170\t1964\tMary Poppins\tcomèdia|acció|musical|fantasia|familiar|animació\tEstats Units\tRobert Stevenson\t140\t64\tanglès",
+  "Q209481\t1999\tEyes Wide Shut\tdrama|thriller|misteri|Nadal|psicològic\tEstats Units|Regne Unit\tStanley Kubrick\t159\t63\tanglès",
+  "Q209538\t2013\tIron Man 3\tcomèdia|acció|aventures|ciència-ficció|superherois\tEstats Units\tShane Black\t130\t71\tanglès",
+  "Q210364\t2010\tShutter Island\tdrama|acció|thriller|policíac|terror|aventures|misteri|negre|psicològic\tEstats Units\tMartin Scorsese\t138\t71\tanglès",
+  "Q211009\t2004\tVan Helsing\tacció|thriller|terror|aventures|fantasia|misteri|vampirs\tEstats Units|Txèquia\tStephen Sommers\t131\t58\tanglès",
+  "Q211372\t1954\tOn the Waterfront|La llei del silenci\tdrama|thriller|policíac\tEstats Units\tElia Kazan\t108\t63\tanglès",
+  "Q212145\t1999\tThe World Is Not Enough|Amb el món no n'hi ha prou\tacció|espies\tEstats Units|Regne Unit\tMichael Apted\t128\t62\tanglès",
+  "Q212689\t2007\tI Am Legend|Soc llegenda|Soy leyenda\tdrama|acció|terror|ciència-ficció|vampirs|distopia\tEstats Units\tFrancis Lawrence\t100\t62\tanglès",
+  "Q212775\t1987\tThe Last Emperor|L'últim emperador|El último emperador\tdrama|biografia|històric\tFrança|Hong Kong britànic|Itàlia|Regne Unit\tBernardo Bertolucci\t165\t66\tanglès",
+  "Q212792\t2008\tBolt\tcomèdia|aventures|familiar|animació\tEstats Units\tByron Howard|Chris Williams\t96\t72\tanglès",
+  "Q212965\t2012\tThe Hunger Games|Els jocs de la fam|Los juegos del hambre\tdrama|acció|thriller|aventures|ciència-ficció|fantasia|distopia|psicològic\tEstats Units\tGary Ross\t142\t73\tanglès",
+  "Q213208\t2006\tThe Fast and the Furious: Tokyo Drift\tacció|thriller|policíac\tAlemanya|Estats Units|Japó\tJustin Lin\t104\t62\tanglès|japonès",
+  "Q213326\t2004\tThe Incredibles|Els increïbles|Los Increíbles\tcomèdia|acció|familiar|animació|superherois\tEstats Units\tBrad Bird\t111\t84\tanglès",
+  "Q213411\t2000\tCast Away|Nàufrag|Náufrago\tdrama|aventures\tEstats Units\tRobert Zemeckis\t143\t69\tanglès",
+  "Q213787\t1996\tThe Hunchback of Notre Dame|El geperut de Notre Dame|El jorobado de Notre Dame\tdrama|comèdia|musical|fantasia|animació\tEstats Units\tGary Trousdale|Kirk Wise\t91\t77\tanglès",
+  "Q214801\t1998\tThe Truman Show\tdrama|comèdia|ciència-ficció|distopia\tEstats Units\tPeter Weir\t99\t73\tanglès",
+  "Q21534241\t2021\tNo Time to Die\tacció|thriller|aventures|espies\tEstats Units|Regne Unit\tCary Joji Fukunaga\t163\t62\tanglès",
+  "Q215365\t2003\tBrother Bear|Germà ós\tdrama|comèdia|musical|fantasia|familiar|animació|juvenil\tEstats Units\tAaron Blaise|Robert Walker\t85\t77\tanglès|inuktitut",
+  "Q215518\t1992\tAladdin\tcomèdia|musical|fantasia|animació\tEstats Units\tJohn Musker|Ron Clements\t91\t105\tanglès",
+  "Q215617\t1959\tSleeping Beauty|La Bella Dorment|La bella durmiente\tmusical|fantasia|familiar|animació\tEstats Units\tClyde Geronimi|Eric Larson|Les Clark\t75\t90\tanglès",
+  "Q216153\t1998\tA Bug's Life|Bichos: Una aventura en miniatura\tcomèdia|aventures|familiar|animació\tEstats Units\tAndrew Stanton|John Lasseter\t96\t72\tanglès",
+  "Q216929\t1988\tOliver & Company|Oliver i companyia|Oliver y su pandilla\tdrama|comèdia|musical|aventures|familiar|animació\tEstats Units\tGeorge Scribner\t72\t100\tanglès",
+  "Q21697406\t2016\tYour Name|Kimi no Na wa.\tromanç|fantasia|animació|anime|juvenil\tJapó\tMakoto Shinkai\t107\t72\tjaponès",
+  "Q217020\t2011\tThor\tacció|aventures|ciència-ficció|fantasia|superherois\tEstats Units\tKenneth Branagh\t114\t78\tanglès",
+  "Q217189\t1957\tThe Seventh Seal|Det sjunde inseglet|El setè segell|El séptimo sello\tdrama|fantasia|històric\tSuècia\tIngmar Bergman\t96\t66\tllatí|suec",
+  "Q218235\t2005\tCharlie and the Chocolate Factory|Charlie i la fàbrica de xocolata|Charlie y la fábrica de chocolate\tcomèdia|musical|fantasia|familiar|satíric\tAustràlia|Estats Units|Regne Unit\tTim Burton\t115\t66\tanglès",
+  "Q218894\t1995\tPocahontas\tdrama|comèdia|romanç|musical|aventures|biografia|fantasia|històric|familiar|animació\tEstats Units\tEric Goldberg|Mike Gabriel\t81\t74\tanglès",
+  "Q21935651\t2017\tDunkirk|Dunkerque\tdrama|bèl·lic|històric\tEstats Units|França|Països Baixos|Regne Unit\tChristopher Nolan\t106\t64\talemany|anglès|francès",
+  "Q219421\t1994\tThe Mask|La màscara\tcomèdia|policíac|fantasia|superherois\tEstats Units\tChuck Russell\t97\t66\tanglès",
+  "Q220394\t1915\tThe Birth of a Nation|El naixement d'una nació|El nacimiento de una nación\tdrama|mut|històric\tEstats Units\tDavid Wark Griffith\t187\t58\tanglès",
+  "Q220741\t2002\tCity of God|Cidade de Deus|Ciudad de Dios\tdrama|policíac|juvenil\tBrasil|França\tFernando Meirelles|Kátia Lund\t128\t68\tportuguès",
+  "Q220780\t1980\tRaging Bull|Toro salvatge|Toro salvaje\tdrama|acció|biografia|històric|esport|negre\tEstats Units\tMartin Scorsese\t129\t60\tanglès",
+  "Q221202\t1992\tHome Alone 2: Lost in New York|Sol a casa 2: Perdut a Nova York\tcomèdia|misteri|familiar|Nadal\tEstats Units\tChris Columbus\t120\t67\tanglès",
+  "Q221679\t2007\tMeet the Robinsons|Descobrint els Robinsons\tcomèdia|aventures|ciència-ficció|fantasia|familiar|animació\tEstats Units\tStephen J. Anderson\t95\t64\tanglès",
+  "Q221852\t2004\tFahrenheit 9/11\tdocumental\tEstats Units\tMichael Moore\t122\t49\tanglès",
+  "Q222720\t1996\tFargo\tdrama|comèdia|acció|thriller|policíac|misteri|negre|satíric\tEstats Units|Regne Unit\tEthan Coen|Joel Coen\t98\t62\tanglès",
+  "Q222939\t1995\tJumanji\tcomèdia|acció|aventures|fantasia\tEstats Units\tJoe Johnston\t101\t63\tanglès",
+  "Q223163\t2000\tThe Emperor's New Groove|L'emperador i les seves bogeries\tcomèdia|musical|animació\tEstats Units\tMark Dindal\t75\t70\tanglès",
+  "Q223359\t2011\tRio\tcomèdia|musical|aventures|fantasia|familiar|animació\tEstats Units\tCarlos Saldanha\t95\t71\tanglès",
+  "Q22665878\t2017\tThor: Ragnarok\tcomèdia|acció|aventures|ciència-ficció|fantasia|superherois\tEstats Units\tTaika Waititi\t130\t71\tanglès",
+  "Q228186\t1962\tLawrence of Arabia|Lawrence d'Aràbia|Lawrence de Arabia\tdrama|aventures|biografia|bèl·lic\tEstats Units|Regne Unit\tDavid Lean\t216\t78\tanglès",
+  "Q2291409\t1915\tThe Bank\tcomèdia|mut|curt\tEstats Units\tCharles Chaplin\t33\t29\tanglès",
+  "Q22957393\t2018\tAnt-Man and the Wasp\tcomèdia|acció|aventures|ciència-ficció|superherois\tEstats Units\tPeyton Reed\t118\t64\tanglès",
+  "Q229633\t2009\t3 Idiots\tdrama|comèdia|romanç|musical\tÍndia\tRajkumar Hirani\t164\t65\thindi",
+  "Q229808\t2012\tThe Amazing Spider-Man\tacció|thriller|ciència-ficció|juvenil|superherois\tEstats Units\tMarc Webb\t136\t67\tanglès",
+  "Q22998395\t2018\tAquaman\tacció|aventures|ciència-ficció|fantasia|superherois\tEstats Units\tJames Wan\t143\t64\tanglès",
+  "Q23006268\t2018\tVenom\tthriller|superherois\tEstats Units|República Popular de la Xina\tRuben Fleischer\t112\t64\tanglès|malai|mandarí estàndard",
+  "Q23010088\t2017\tSpider-Man: Homecoming\tacció|superherois\tEstats Units\tJon Watts\t133\t75\tanglès",
+  "Q230552\t1990\tBack to the Future Part III|Retorn al futur 3|Back to the Future III\tcomèdia|ciència-ficció|western|juvenil\tEstats Units\tRobert Zemeckis\t118\t66\tanglès",
+  "Q232009\t2011\tHarry Potter and the Deathly Hallows – Part 2|Harry Potter i les relíquies de la Mort (Part 2)|Harry Potter y las reliquias de la Muerte: parte 2\taventures|fantasia\tEstats Units|Regne Unit\tDavid Yates\t130\t81\tanglès",
+  "Q232774\t2011\tTransformers: Dark of the Moon|Transformers: el lado oscuro de la luna\tacció|thriller|ciència-ficció\tEstats Units\tMichael Bay\t154\t62\tanglès",
+  "Q233464\t1977\tAnnie Hall\tdrama|comèdia|romanç\tEstats Units\tWoody Allen\t93\t66\tanglès",
+  "Q2345\t1957\t12 Angry Men|Dotze homes sense pietat\tdrama\tEstats Units\tSidney Lumet\t95\t76\tanglès",
+  "Q2345559\t1914\tThe Masquerader\tcomèdia|mut|LGBTIQ+|curt\tEstats Units\tCharles Chaplin\t13\t28\t",
+  "Q23780734\t2018\tBlack Panther\tacció|aventures|ciència-ficció|superherois\tEstats Units\tRyan Coogler\t134\t77\tanglès americà",
+  "Q23780914\t2018\tAvengers: Infinity War\tacció|aventures|ciència-ficció|superherois\tEstats Units\tAnthony Russo|Joe Russo\t149\t86\tanglès",
+  "Q23781129\t2019\tCaptain Marvel|Capitana Marvel\tacció|aventures|ciència-ficció|superherois\tEstats Units\tAnna Boden|Ryan Fleck\t123\t64\tanglès",
+  "Q23781155\t2019\tAvengers: Endgame|Vengadores: Endgame\tacció|aventures|superherois\tEstats Units\tAnthony Russo|Joe Russo\t181\t90\tanglès",
+  "Q243439\t1987\tFull Metal Jacket\tdrama|bèl·lic\tEstats Units|Regne Unit\tStanley Kubrick\t116\t63\tanglès",
+  "Q243643\t2011\tSherlock Holmes: A Game of Shadows|Sherlock Holmes: Un joc d'ombres|Sherlock Holmes: juego de sombras\tacció|thriller|policíac|aventures|misteri\tAustràlia|Estats Units|Regne Unit\tGuy Ritchie\t128\t63\tanglès",
+  "Q2446414\t1914\tThe Face on the Bar Room Floor|Charlot\tcomèdia|mut|curt\tEstats Units\tCharles Chaplin\t14\t27\t",
+  "Q244963\t1982\tFirst Blood|Acorralat\tdrama|acció|thriller|bèl·lic\tEstats Units\tTed Kotcheff\t93\t62\tanglès",
+  "Q245227\t1998\tThe Prince of Egypt|El príncep d'Egipte|El príncipe de Egipto\tdrama|romanç|musical|aventures|animació|juvenil\tEstats Units\tBrenda Chapman|Simon Wells|Steve Hickner\t99\t67\tanglès|hebreu",
+  "Q246283\t2013\tFrozen|Frozen: El regne del gel\tdrama|comèdia|musical|fantasia|familiar|animació|juvenil\tEstats Units\tChris Buck|Jennifer Lee\t101\t110\tanglès",
+  "Q24733929\t2019\tFrozen 2|Frozen II\tdrama|musical|aventures|fantasia|familiar|animació\tEstats Units\tChris Buck|Jennifer Lee\t103\t75\tanglès",
+  "Q24815\t1941\tCitizen Kane|Ciutadà Kane|Ciudadano Kane\tdrama|biografia|misteri\tEstats Units\tOrson Welles\t119\t84\tanglès",
+  "Q24871\t2009\tAvatar\tacció|aventures|ciència-ficció|animació\tEstats Units\tJames Cameron\t162\t122\tanglès|na'vi",
+  "Q249967\t2012\tHotel Transylvania|Hotel Transsilvània\tcomèdia|terror|familiar|animació|zombis|vampirs|monstres\tEstats Units\tGenndy Tartakovsky\t91\t58\tanglès",
+  "Q25136757\t2017\tCall Me by Your Name|Digue'm pel teu nom\tdrama|romanç|LGBTIQ+|juvenil\tBrasil|Estats Units|França|Itàlia\tLuca Guadagnino\t132\t63\tanglès|francès|italià",
+  "Q25139\t1999\tAmerican Beauty\tdrama|comèdia|LGBTIQ+|satíric\tEstats Units\tSam Mendes\t121\t80\tanglès",
+  "Q25188\t2010\tInception|Origen\tdrama|acció|thriller|aventures|ciència-ficció|misteri|atracaments\tEstats Units|Regne Unit\tChristopher Nolan\t148\t97\tanglès|francès|japonès",
+  "Q2579784\t2013\tGravity\tdrama|thriller|terror|ciència-ficció\tEstats Units|Regne Unit\tAlfonso Cuarón\t91\t76\tanglès",
+  "Q26698156\t2017\tThe Shape of Water|La forma de l'aigua|La forma del agua\tdrama|romanç|thriller|fantasia\tEstats Units|Mèxic\tGuillermo del Toro\t123\t71\tanglès|francès|llengua de signes estatunidenca|rus",
+  "Q269912\t2007\tInto the Wild|Enmig de la natura\tdrama|biografia|carretera\tEstats Units\tSean Penn\t148\t60\tanglès",
+  "Q270470\t1953\tPeter Pan\tmusical|fantasia|familiar|animació\tEstats Units\tClyde Geronimi|Hamilton Luske|Wilfred Jackson\t76\t76\tanglès",
+  "Q270940\t2005\tChicken Little\tcomèdia|musical|ciència-ficció|fantasia|familiar|animació|juvenil\tEstats Units\tMark Dindal\t81\t64\tanglès",
+  "Q271189\t1997\tHercules\tcomèdia|musical|fantasia|familiar|animació\tEstats Units\tJohn Musker|Ron Clements\t92\t83\tanglès",
+  "Q271830\t1949\tThe Third Man|El tercer home|El tercer hombre\tdrama|thriller|aventures|misteri|negre\tRegne Unit\tCarol Reed\t104\t63\talemany|anglès",
+  "Q27188178\t2019\tAladdin\tacció|romanç|musical|aventures|fantasia|familiar\tEstats Units\tGuy Ritchie\t129\t63\tanglès",
+  "Q272599\t1930\tAll Quiet on the Western Front|Res de nou a l'oest|Sin novedad en el frente\tdrama|bèl·lic\tEstats Units\tLewis Milestone\t136\t62\talemany|anglès|francès",
+  "Q272608\t2001\tMulholland Drive\tdrama|romanç|thriller|policíac|terror|fantasia|LGBTIQ+|misteri|independent|negre|experimental|psicològic\tEstats Units\tDavid Lynch\t147\t62\tanglès",
+  "Q273978\t2000\tCrouching Tiger, Hidden Dragon|Tigre i drac|Wo hu cang long\tdrama|acció|romanç|aventures|fantasia|arts marcials\tEstats Units|Hong Kong|República Popular de la Xina|Taiwan\tAng Lee\t115\t66\tmandarí|mandarí estàndard|xinès",
+  "Q274167\t1973\tThe Exorcist|L'exorcista|El exorcista\tdrama|thriller|terror|misteri\tEstats Units\tWilliam Friedkin\t122\t63\tanglès",
+  "Q275120\t2011\tCaptain America: The First Avenger|Capitán América: El primer vengador\tacció|aventures|ciència-ficció|bèl·lic|superherois\tEstats Units\tJoe Johnston\t124\t79\tanglès",
+  "Q27894574\t2018\tBohemian Rhapsody\tdrama|musical|biografia|LGBTIQ+\tEstats Units|Regne Unit\tBryan Singer\t134\t64\tanglès",
+  "Q27985819\t2019\tSpider-Man: Far From Home\tacció|aventures|ciència-ficció|superherois\tEstats Units\tJon Watts\t130\t70\tanglès",
+  "Q28196\t2013\tWorld War Z|Guerra mundial Z\tdrama|acció|thriller|terror|aventures|ciència-ficció|zombis|distopia\tEstats Units|Regne Unit\tMarc Forster\t116\t58\tanglès",
+  "Q2875\t1939\tGone with the Wind|Allò que el vent s'endugué|Lo que el viento se llevó\tdrama|romanç|bèl·lic|històric\tEstats Units\tGeorge Cukor|Sam Wood|Victor Fleming\t238\t97\tanglès",
+  "Q28891\t2012\tWreck-It Ralph|En Ralph, el destructor\tdrama|comèdia|aventures|ciència-ficció|fantasia|familiar|animació\tEstats Units\tRich Moore\t101\t75\tanglès",
+  "Q29011\t2004\tHowl's Moving Castle|El castell ambulant|Howl no Ugoku Shiro\tdrama|aventures|ciència-ficció|fantasia|bèl·lic|animació|anime\tJapó\tHayao Miyazaki\t119\t70\tjaponès",
+  "Q29054009\t2003\tTerminator 3: Rise of the Machines|Terminator 3: La rebel·lió de les màquines|Terminator 3: la rebelión de las máquinas\tacció|thriller|aventures|ciència-ficció|distopia|ciberpunk\tAlemanya|Estats Units\tJonathan Mostow\t105\t66\tanglès",
+  "Q29588607\t2018\tSpider-Man: Into the Spider-Verse|Spider-Man: Un nou univers|Spider-Man: Un nuevo universo\tdrama|comèdia|acció|aventures|ciència-ficció|animació|superherois\tEstats Units\tBob Persichetti|Peter Ramsey|Rodney Rothman\t117\t68\tanglès",
+  "Q3023357\t2013\t12 Years a Slave|12 anys d'esclavitud|12 Años de esclavitud\tdrama|biografia\tEstats Units|Regne Unit\tSteve McQueen\t133\t78\tanglès",
+  "Q305250\t2002\tIce Age|Ice Age: L'edat de gel\tcomèdia|aventures|fantasia|familiar|animació\tEstats Units\tCarlos Saldanha|Chris Wedge\t81\t82\tanglès",
+  "Q30931\t2002\tDie Another Day|Mor un altre dia\tacció|aventures|espies\tEstats Units|Regne Unit\tLee Tamahori\t133\t62\tanglès",
+  "Q318766\t2004\tThe Terminal|La terminal\tdrama|comèdia\tEstats Units\tSteven Spielberg\t128\t65\tanglès|francès|rus",
+  "Q318975\t2001\tAtlantis: The Lost Empire|Atlantis: L'imperi perdut|Atlantis: El imperio perdido\tdrama|acció|aventures|ciència-ficció|fantasia|animació|juvenil\tEstats Units\tGary Trousdale|Kirk Wise\t95\t71\tAtlàntic|anglès",
+  "Q321561\t1992\tScent of a Woman\tdrama|juvenil\tEstats Units\tMartin Brest\t150\t62\tanglès",
+  "Q322328\t1993\tThe Nightmare Before Christmas|Malson abans de Nadal\tcomèdia|musical|fantasia|animació|Nadal|monstres\tEstats Units\tHenry Selick\t73\t64\tanglès",
+  "Q329316\t1985\tThe Black Cauldron|Taran i la caldera màgica\taventures|fantasia|animació|juvenil\tEstats Units\tRichard Rich|Ted Berman\t77\t63\tanglès",
+  "Q334132\t1986\tThe Great Mouse Detective|Bàsil, el ratolí detectiu\tcomèdia|policíac|musical|aventures|misteri|familiar|animació\tEstats Units\tBurny Mattinson|David Michener|John Musker\t75\t77\tanglès",
+  "Q337078\t1998\tThe Big Lebowski|El gran Lebowski\tcomèdia|policíac|negre\tEstats Units|Regne Unit\tEthan Coen|Joel Coen\t117\t62\talemany|anglès|castellà|hebreu",
+  "Q34414\t1954\tRear Window|La finestra indiscreta|La ventana indiscreta\tdrama|thriller|policíac|misteri|psicològic\tEstats Units\tAlfred Hitchcock\t112\t63\tanglès",
+  "Q3512046\t2015\tJurassic World\tacció|aventures|ciència-ficció\tEstats Units\tColin Trevorrow\t124\t63\tanglès",
+  "Q3521099\t2014\tThe Grand Budapest Hotel|El Gran Hotel Budapest\tdrama|comèdia|romanç|policíac|aventures\tAlemanya|Estats Units\tWes Anderson\t99\t62\tanglès",
+  "Q3604746\t2022\tAvatar: The Way of Water|Avatar: El sentit de l'aigua\tdrama|acció|aventures|ciència-ficció\tEstats Units\tJames Cameron\t195\t71\tanglès|na'vi",
+  "Q36092\t2002\tLilo & Stitch\tdrama|comèdia|ciència-ficció|animació\tEstats Units\tChris Sanders|Dean DeBlois\t85\t72\tanglès|hawaià",
+  "Q36479\t1994\tThe Lion King|El rei lleó|El rey león\tdrama|musical|aventures|familiar|animació\tEstats Units\tRob Minkoff|Roger Allers\t88\t133\tanglès",
+  "Q373096\t2010\tHow to Train Your Dragon|Com ensinistrar un drac|Cómo entrenar a tu dragón\tcomèdia|acció|aventures|fantasia|familiar|animació|monstres\tEstats Units\tChris Sanders|Dean DeBlois\t98\t64\tanglès",
+  "Q37785\t1973\tCharlotte's Web|La teranyina de la Carlota\tmusical|animació\tEstats Units\tCharles August Nichols|Iwao Takamoto\t94\t96\tanglès",
+  "Q392530\t2002\tTreasure Planet|El planeta del tresor|El planeta del tesoro\tciència-ficció|animació\tEstats Units\tJohn Musker|Ron Clements\t91\t64\tanglès",
+  "Q39571\t1988\tMy Neighbor Totoro|El meu veí Totoro|Mi vecino Totoro\tdrama|fantasia|familiar|animació|anime\tJapó\tHayao Miyazaki\t86\t71\tjaponès",
+  "Q39722\t1977\tThe Rescuers|Els rescatadors\tdrama|comèdia|musical|aventures|fantasia|animació|juvenil\tEstats Units\tArt Stevens|John Lounsbery|Wolfgang Reitherman\t76\t97\tanglès",
+  "Q40302\t1981\tThe Fox and the Hound\tdrama|comèdia|familiar|animació|juvenil\tEstats Units\tArt Stevens|Richard Rich|Ted Berman\t83\t135\tanglès",
+  "Q40895\t1941\tDumbo\tdrama|musical|fantasia|familiar|animació\tEstats Units\tBen Sharpsteen|Bill Roberts|Jack Kinney\t64\t109\tanglès",
+  "Q41483\t1966\tThe Good, the Bad and the Ugly|El bo, el lleig i el dolent|El Bueno, el Malo y el Feo\tdrama|acció|bèl·lic|western\tAlemanya|Espanya|Itàlia\tSergio Leone\t174\t96\titalià",
+  "Q42047\t1990\tGoodfellas|Un dels nostres|Uno de los nuestros\tdrama|thriller|policíac|biografia|històric\tEstats Units\tMartin Scorsese\t145\t73\tanglès",
+  "Q42051\t2005\tStar Wars: Episode III – Revenge of the Sith|Star Wars episodi III: La venjança dels Sith|Star Wars: Episodio III – La venganza de los Sith\tacció|aventures|ciència-ficció|fantasia|distopia\tEstats Units\tGeorge Lucas\t140\t86\tanglès",
+  "Q4254026\t2014\tThe Amazing Spider-Man 2|The Amazing Spider-Man 2: Rise of Electro\tacció|thriller|ciència-ficció|juvenil|superherois\tEstats Units\tMarc Webb\t142\t66\tanglès",
+  "Q426828\t2001\tDonnie Darko\tdrama|comèdia|thriller|terror|ciència-ficció|fantasia|misteri|psicològic\tEstats Units\tRichard Kelly\t134\t64\tanglès",
+  "Q42759035\t2019\tJoker\tdrama|thriller|policíac|psicològic\tEstats Units\tTodd Phillips\t122\t77\tanglès",
+  "Q43051\t1942\tBambi\tdrama|musical|fantasia|familiar|animació|juvenil\tEstats Units\tBill Roberts|David Dodd Hand|Graham Heid\t69\t113\tanglès",
+  "Q432102\t2008\tShine a Light\tdocumental|música\tEstats Units\tMartin Scorsese\t122\t22\tanglès",
+  "Q4341553\t1940\tPinocchio|Pinotxo|Pinocho\tmusical|fantasia|animació|juvenil\tEstats Units\tBen Sharpsteen|Bill Roberts|Hamilton Luske\t88\t99\tanglès",
+  "Q4447\t2010\tDespicable Me|Gru, el meu dolent preferit\tcomèdia|familiar|animació\tEstats Units|França\tChris Renaud|Pierre Coffin\t95\t73\tanglès",
+  "Q44578\t1997\tTitanic\tdrama|romanç|històric\tEstats Units\tJames Cameron\t194\t139\tanglès",
+  "Q451434\t1962\tLa Jetée\tciència-ficció|distopia|curt\tFrança\tChris Marker\t28\t34\talemany|francès",
+  "Q45602\t1936\tModern Times|Temps moderns|Tiempos modernos\tdrama|comèdia|mut|romanç\tEstats Units\tCharles Chaplin\t99\t61\tanglès",
+  "Q465275\t2009\tFantastic Mr. Fox|El fantàstic senyor Guillot\tdrama|comèdia|acció|familiar|animació\tEstats Units\tWes Anderson\t87\t62\tanglès",
+  "Q46551\t2006\tThe Prestige|El truc final\tdrama|thriller|fantasia|misteri\tEstats Units|Regne Unit\tChristopher Nolan\t125\t78\tanglès",
+  "Q466611\t2008\tThe Incredible Hulk|L'increïble Hulk\tacció|aventures|ciència-ficció|superherois\tEstats Units\tLouis Leterrier\t112\t64\tanglès",
+  "Q46717\t2003\tPirates of the Caribbean: The Curse of the Black Pearl\tcomèdia|acció|aventures|fantasia\tEstats Units\tGore Verbinski\t137\t91\tanglès",
+  "Q468697\t1998\tRun Lola Run|Lola rennt|Corre, Lola, corre\tdrama|thriller|policíac|experimental\tAlemanya\tTom Tykwer\t81\t54\talemany",
+  "Q47075\t1983\tScarface\tdrama|acció|thriller|policíac|negre\tEstats Units\tBrian De Palma\t170\t72\tanglès",
+  "Q47221\t1976\tTaxi Driver\tdrama|acció|thriller|policíac|negre|psicològic\tEstats Units\tMartin Scorsese\t114\t79\tanglès",
+  "Q47300912\t2019\tOnce Upon a Time in Hollywood\tdrama|comèdia|policíac|històric|satíric\tEstats Units|Regne Unit\tQuentin Tarantino\t161\t69\tanglès",
+  "Q475693\t2003\tOldboy\tdrama|acció|thriller|misteri\tCorea del Sud|Japó\tPark Chan-wook\t116\t62\tcoreà",
+  "Q47703\t1972\tThe Godfather|El Padrí|El padrino\tdrama|thriller|policíac|històric\tEstats Units|Itàlia\tFrancis Ford Coppola\t175\t133\tanglès|italià",
+  "Q483815\t2001\tShrek\tcomèdia|aventures|fantasia|animació\tEstats Units\tAndrew Adamson|Vicky Jenson\t90\t113\tanglès",
+  "Q483941\t1993\tSchindler's List|La llista de Schindler|La lista de Schindler\tdrama|biografia|bèl·lic|històric|psicològic\tEstats Units\tSteven Spielberg\t195\t102\tanglès",
+  "Q484048\t2001\tAmélie\tdrama|comèdia|romanç\tFrança\tJean-Pierre Jeunet\t122\t78\tfrancès",
+  "Q484442\t2002\tSpider-Man\tdrama|acció|ciència-ficció|juvenil|superherois\tEstats Units\tSam Raimi\t121\t84\tanglès",
+  "Q484675\t1994\tLéon: The Professional|El professional|Léon\tdrama|acció|thriller|policíac|misteri\tEstats Units|França\tLuc Besson\t110\t73\tanglès",
+  "Q485983\t2004\tShrek 2\tcomèdia|acció|aventures|fantasia|familiar|animació\tEstats Units\tAndrew Adamson|Conrad Vernon|Kelly Asbury\t93\t72\tanglès",
+  "Q486239\t2003\tSaw\tpolicíac|terror\tEstats Units\tJames Wan\t103\t67\tanglès",
+  "Q486609\t1997\tAnastasia\tdrama|comèdia|musical|aventures|fantasia|familiar|animació\tEstats Units\tDon Bluth|Gary Goldman\t94\t91\tanglès",
+  "Q48673898\t2018\tGreen Book\tdrama|comèdia|biografia|LGBTIQ+|carretera\tEstats Units\tPeter Farrelly\t130\t71\tanglès|italià",
+  "Q487181\t2000\tRequiem for a Dream|Rèquiem per un somni\tdrama|thriller|terror|misteri|independent|psicològic\tEstats Units\tDarren Aronofsky\t102\t62\tanglès",
+  "Q488655\t1993\tGroundhog Day|Atrapat en el temps\tdrama|comèdia|romanç|ciència-ficció|fantasia\tEstats Units\tHarold Ramis\t101\t62\tanglès",
+  "Q4941\t2012\tSkyfall\tacció|thriller|espies\tEstats Units|Regne Unit\tSam Mendes\t143\t79\tanglès",
+  "Q495850\t2013\tThe Croods|Els Croods|Los Croods\tcomèdia|aventures|fantasia|animació\tEstats Units\tChris Sanders|Kirk DeMicco\t101\t68\tanglès",
+  "Q498434\t1977\tThe Many Adventures of Winnie the Pooh\tcomèdia|musical|fantasia|familiar|animació\tEstats Units\tJohn Lounsbery|Wolfgang Reitherman\t74\t65\tanglès",
+  "Q498577\t1986\tCastle in the Sky|El castell al cel|El castillo en el cielo\tacció|romanç|aventures|ciència-ficció|fantasia|bèl·lic|familiar|animació|anime|juvenil\tJapó\tHayao Miyazaki\t124\t57\tjaponès",
+  "Q503638\t1969\tEasy Rider\tdrama|carretera\tEstats Units\tDennis Hopper\t95\t53\tanglès",
+  "Q51416\t1997\tMen in Black|Homes de Negre\tcomèdia|acció|ciència-ficció\tEstats Units\tBarry Sonnenfeld\t94\t65\tanglès",
+  "Q537407\t1998\tMulan\tdrama|comèdia|acció|musical|aventures|fantasia|familiar|animació|arts marcials\tEstats Units\tBarry Cook|Tony Bancroft\t88\t87\tanglès",
+  "Q54021143\t2021\tThe Mitchells vs. The Machines|La família Mitchell contra les màquines\tciència-ficció|carretera\tEstats Units|Hong Kong\tJeff Rowe|Michael Rianda\t113\t58\tanglès",
+  "Q54274\t2007\tPirates of the Caribbean: At World's End|Piratas del Caribe: en el fin del mundo\tdrama|comèdia|acció|aventures|fantasia\tEstats Units\tGore Verbinski\t168\t85\tanglès",
+  "Q547538\t2008\tIt Might Get Loud|A todo volumen\tdocumental|musical|música\tEstats Units\tDavis Guggenheim\t97\t15\tanglès",
+  "Q55436290\t2023\tBarbie\tcomèdia|romanç|musical|aventures|fantasia|familiar|juvenil|satíric\tEstats Units|Regne Unit\tGreta Gerwig\t114\t71\tanglès",
+  "Q571032\t2012\tDjango Unchained|Django desencadenado\tdrama|comèdia|acció|western|històric\tEstats Units\tQuentin Tarantino\t165\t74\tanglès",
+  "Q5815826\t2017\tCoco\tdrama|comèdia|policíac|terror|musical|aventures|fantasia|familiar|animació\tEstats Units|Mèxic\tAdrian Molina|Lee Unkrich\t109\t74\tanglès|castellà",
+  "Q5887360\t2014\tGuardians of the Galaxy|Guardianes de la Galaxia\tcomèdia|policíac|ciència-ficció|superherois\tEstats Units\tJames Gunn\t121\t72\tanglès",
+  "Q5890\t2005\tV for Vendetta|V de Vendetta\tdrama|acció|thriller|ciència-ficció|LGBTIQ+|distopia|polític\tAlemanya|Estats Units|Regne Unit\tJames McTeigue\t132\t98\tanglès",
+  "Q5901134\t2015\tAnt-Man\tcomèdia|acció|aventures|ciència-ficció|superherois\tEstats Units\tPeyton Reed\t117\t69\tanglès",
+  "Q595\t2011\tThe Intouchables|Intocable|Intouchables\tdrama|comèdia|biografia\tFrança\tOlivier Nakache|Éric Toledano\t112\t62\tfrancès",
+  "Q59653\t2012\tArgo\tdrama|thriller|biografia|històric|polític\tEstats Units\tBen Affleck\t120\t66\tanglès|persa",
+  "Q60072\t1965\tThe Sound of Music|Somriures i llàgrimes|Sonrisas y Lágrimas\tdrama|romanç|musical|biografia\tEstats Units\tRobert Wise\t174\t71\tanglès",
+  "Q6074\t2015\tStar Wars: Episode VII – The Force Awakens|Star Wars episodi VII: El despertar de la força|Star Wars: Episodio VII - El despertar de la Fuerza\tacció|aventures|ciència-ficció|fantasia\tEstats Units\tJeffrey Jacob Abrams\t138\t75\tanglès",
+  "Q60834962\t2021\tDune\tacció|aventures|ciència-ficció\tCanadà|Emirats Àrabs Units|Estats Units|Hongria\tDenis Villeneuve\t155\t71\tanglès",
+  "Q610502\t1997\tAntz|Formiguez\tcomèdia|aventures|fantasia|familiar|animació\tEstats Units\tEric Darnell|Tim Johnson\t83\t64\tanglès",
+  "Q61117344\t2022\tThe Batman\tdrama|acció|thriller|policíac|superherois\tEstats Units\tMatt Reeves\t176\t64\tanglès",
+  "Q6144664\t2015\tInside Out|Del revés\tdrama|comèdia|aventures|fantasia|familiar|animació\tEstats Units\tPeter Docter|Ronnie del Carmen\t94\t86\tanglès",
+  "Q61448040\t2019\tParasite|Paràsits|Parásitos\tdrama|comèdia|thriller|satíric\tCorea del Sud\tBong Joon-ho\t132\t83\tcoreà",
+  "Q61740820\t2020\tNomadland\tdrama|carretera\tEstats Units\tChloé Zhao\t107\t53\tanglès",
+  "Q622769\t2013\tMan of Steel|L'home d'acer|El hombre de acero\tacció|thriller|ciència-ficció|superherois\tEstats Units|Regne Unit\tZack Snyder\t143\t69\tanglès",
+  "Q623051\t1968\tNight of the Living Dead|La nit dels morts vivents|La noche de los muertos vivientes\tdrama|thriller|terror|ciència-ficció|misteri|independent|zombis\tEstats Units\tGeorge A. Romero\t96\t54\tanglès",
+  "Q63026\t1996\tThe English Patient|El pacient anglès|El paciente inglés\tdrama|romanç|bèl·lic|espies\tEstats Units|Regne Unit\tAnthony Minghella\t162\t72\talemany|anglès|italià|àrab",
+  "Q637212\t2013\tDespicable Me 2|Gru 2, el meu dolent preferit\tcomèdia|aventures|ciència-ficció|familiar|animació\tEstats Units\tChris Renaud|Pierre Coffin\t98\t66\tanglès",
+  "Q641362\t2013\tMonsters University\tcomèdia|fantasia|familiar|animació|monstres\tEstats Units\tDan Scanlon\t104\t65\tanglès",
+  "Q644987\t1974\tChinatown\tdrama|thriller|policíac|misteri|negre\tEstats Units\tRoman Polanski\t133\t62\tanglès",
+  "Q658041\t1991\tThelma & Louise|Thelma i Louise|Thelma y Louise\tdrama|comèdia|policíac|aventures|carretera\tEstats Units|França|Regne Unit\tRidley Scott\t129\t53\tanglès",
+  "Q68934496\t2021\tSpider-Man: No Way Home|Spider-Man: Sin camino a casa\tacció|aventures|ciència-ficció|fantasia|superherois\tEstats Units\tJon Watts\t148\t70\tanglès",
+  "Q719915\t2013\tThe Hobbit: The Desolation of Smaug|El hobbit: la desolación de Smaug\tacció|aventures|fantasia\tEstats Units|Nova Zelanda\tPeter Jackson\t161\t70\tanglès",
+  "Q72962\t1992\tReservoir Dogs\tdrama|comèdia|acció|thriller|policíac|aventures|misteri|independent|negre|atracaments|satíric|psicològic\tEstats Units\tQuentin Tarantino\t99\t70\tanglès",
+  "Q736731\t1944\tThe Three Caballeros|Los tres caballeros\tcomèdia|acció|musical|fantasia|familiar|animació\tEstats Units\tBill Roberts|Clyde Geronimi|Harold Young\t70\t71\tanglès",
+  "Q74958\t2006\tBlood Diamond|Diamant de sang|Diamantes de sangre\tdrama|acció|thriller|aventures|bèl·lic\tAlemanya|Estats Units\tEdward Zwick\t143\t64\tanglès",
+  "Q754736\t1946\tMake Mine Music|Música maestro\tmusical|fantasia|familiar|animació\tEstats Units\tClyde Geronimi|Hamilton Luske|Jack Kinney\t74\t62\tanglès",
+  "Q756238\t2005\tRobots\tcomèdia|aventures|ciència-ficció|fantasia|familiar|animació\tEstats Units\tCarlos Saldanha|Chris Wedge\t91\t72\tanglès",
+  "Q76479\t1964\tA Fistful of Dollars|Per un grapat de dòlars|Por un puñado de dólares\tacció|western\tAlemanya|Alemanya Occidental|Espanya|Estats Units\tMonte Hellman|Sergio Leone\t99\t65\tanglès|italià",
+  "Q80379\t2012\tThe Hobbit: An Unexpected Journey|El hòbbit: Un viatge inesperat|El hobbit: un viaje inesperado\tacció|aventures|fantasia\tEstats Units|Nova Zelanda\tPeter Jackson\t182\t75\tanglès",
+  "Q829250\t1929\tMan with a Movie Camera|txelovek s kinoaparàtom|El hombre de la cámara\tdocumental|mut|experimental\tUnió Soviètica\tDziga Vèrtov\t68\t43\t",
+  "Q83161\t2003\tCharlotte's Web 2: Wilbur's Great Adventure\tdrama|comèdia|musical|animació\tEstats Units\tMario Piluso\t79\t71\tanglès",
+  "Q83495\t1999\tThe Matrix|Matrix\tacció|thriller|ciència-ficció|negre|superherois|distopia|ciberpunk\tAustràlia|Estats Units\tLana Wachowski|Lilly Wachowski\t136\t114\tanglès",
+  "Q83808444\t2022\tEverything Everywhere All at Once|Tot alhora a tot arreu\tdrama|comèdia|acció|ciència-ficció|arts marcials\tEstats Units\tDan Kwan|Daniel Scheinert\t140\t60\tanglès|cantonès|mandarí",
+  "Q838149\t1975\tThe Mirror|El mirall|El espejo\tdrama|biografia|experimental\tUnió Soviètica\tAndrei Tarkovski\t108\t49\trus",
+  "Q842306\t1942\tSaludos Amigos\tdocumental|acció|musical|fantasia|animació\tEstats Units\tBill Roberts|Hamilton Luske|Jack Kinney\t43\t74\tanglès",
+  "Q853718\t1947\tFun and Fancy Free\tcomèdia|acció|romanç|musical|fantasia|familiar|animació\tEstats Units\tBill Roberts|Hamilton Luske|Jack Kinney\t73\t66\tanglès",
+  "Q863963\t1949\tThe Adventures of Ichabod and Mr. Toad\tterror|musical|fantasia|animació\tEstats Units\tClyde Geronimi|Jack Kinney|James Algar\t68\t66\tanglès",
+  "Q869741\t1948\tMelody Time\tacció|musical|familiar|animació\tEstats Units\tClyde Geronimi|Hamilton Luske|Jack Kinney\t75\t62\tanglès",
+  "Q91540\t1985\tBack to the Future|Retorn al futur\tcomèdia|aventures|ciència-ficció|juvenil\tEstats Units\tRobert Zemeckis\t115\t103\tanglès",
+  "Q919649\t2014\tThe Hobbit: The Battle of the Five Armies|El hòbbit: La Batalla dels Cinc Exèrcits|El hobbit: la batalla de los Cinco Ejércitos\tacció|aventures|fantasia\tEstats Units|Nova Zelanda\tPeter Jackson\t144\t67\tanglès",
+  "Q9321426\t2016\tFinding Dory|Buscant la Dory|Buscando a Dory\tdrama|comèdia|aventures|familiar|animació\tEstats Units\tAndrew Stanton|Angus MacLane\t97\t68\tanglès",
+  "Q939385\t1982\tVincent\tdrama|terror|fantasia|curt\tEstats Units\tTim Burton\t6\t27\tanglès",
+  "Q943192\t1940\tFantasia\tacció|musical|fantasia|animació\tEstats Units\tBen Sharpsteen|Bill Roberts|Ford Beebe\t120\t83\tanglès",
+  "Q956288\t1970\tWoodstock\tdocumental|musical|música\tEstats Units\tMartin Scorsese|Michael Wadleigh|Thelma Schoonmaker\t184\t25\tanglès"
+].join('\n');

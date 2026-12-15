@@ -33,8 +33,30 @@ Els camps entre claudàtors són opcionals. Quan escriguis una ordre, substituei
 | --- | --- |
 | `/ratejarpeli títol nota` | `/ratejarpeli La cosa 9,5` desa la pel·lícula, el nom del perfil de qui envia l’ordre i una nota de 0 a 10. |
 | `/veureratings [persona:nom] [usuari:@usuari] [peli:títol]` | Escriu `/veureratings` per veure totes les notes. Pots filtrar per persona, pel·lícula o totes dues alhora. Per exemple, `/veureratings persona:Perfil de mostra peli:Alien`. El filtre `usuari:` permet cercar pel nom d’usuari públic quan consta a la puntuació. |
-| `/recomanarpelis títol o preferències` | `/recomanarpelis Barbarella (1968), però amb més humor camp`. Posa el títol al principi i concreta què vols conservar o canviar després de la coma. El bot busca fitxes a la Viquipèdia en anglès i retorna fins a tres títols amb l’any i l’enllaç. Si disposa del model, pot explicar l’afinitat amb to cinèfil. |
+| `/recomanarpelis [filtres]` | Sorteja tres pel·lícules del catàleg. Pots partir d’una referència amb `/recomanarpelis com:Barbarella (1968)` o deixar el text en blanc. Inclou l’any, la fitxa de Wikidata i les dades disponibles de direcció, país, durada i gènere. |
 | `/tria 1. opció 2. opció` | `/tria 1. Alien 2. Dune 3. Shrek` tria una de les opcions a l’atzar. També pots posar una opció numerada a cada línia. |
+
+### Filtres de cinema
+
+Escriu `/recomanarpelis ajuda` per consultar els filtres i `/recomanarpelis generes` per veure les 43 categories. Els camps se separen per espais. S’accepten accents i noms de més d’una paraula.
+
+| Què busques | Exemple |
+| --- | --- |
+| Un any concret | `/recomanarpelis any:1999` |
+| Una dècada | `/recomanarpelis genere:terror decada:80` o `/recomanarpelis terror anys 80` |
+| Un interval, amb els extrems inclosos | `/recomanarpelis any:1965-1975 pais:França` |
+| Dos gèneres alhora | `/recomanarpelis genere:comèdia,romanç sense:terror` |
+| Un gènere o un altre | `/recomanarpelis genere:thriller\|misteri decada:1990` |
+| Una sessió curta | `/recomanarpelis genere:animació pais:Japó max:100` |
+| Idioma original i durada en minuts | `/recomanarpelis idioma:català minuts:70-120` |
+| Direcció i durada mínima | `/recomanarpelis director:Agnès Varda min:60` |
+| Part d’un títol | `/recomanarpelis titol:Matrix any:1999` |
+| Una pel·lícula semblant, sense incloure l’original | `/recomanarpelis com:Alien (1979) sense:terror` |
+| Repetir la selecció, d’un a cinc resultats | `/recomanarpelis any:1999 quantitat:5 ordre:fix` |
+
+El catàleg conté **240.280 pel·lícules**. El bot aplica els filtres dins d’Apps Script. Les fitxes sense una dada requerida queden fora. Si hi ha poques coincidències, en mostra les que troba i conserva els filtres. En les semblances compara gènere, direcció i època. Les dades de Wikidata poden ser incompletes.
+
+El sorteig tria blocs a l’atzar i afavoreix les obres amb més enllaços entre projectes Wikimedia. `ordre:fix` manté l’ordre dels blocs i la selecció mentre el catàleg estigui disponible i sigui el mateix. Per veure opcions diferents, treu `ordre:fix` o escriu `ordre:atzar`. Si els blocs fallen, el bot indica que el catàleg és parcial i disposa de 467 fitxes integrades.
 
 ### Calendari i aniversaris
 
@@ -53,13 +75,13 @@ Els camps entre claudàtors són opcionals. Quan escriguis una ordre, substituei
 | `/eliminarveritat frase exacta` | Esborra la frase indicada. Cada persona pot fer una eliminació efectiva cada tres hores. |
 | `/generarveritat [tema]` | Inventa una frase amb el to del grup. Recorda les últimes 12 bromes publicades entre tots els temes, encara que ningú les hagi guardades. Amb `/guardarveritat` pots afegir la del teu tema a la col·lecció de `/veritat`. |
 | `/guardarveritat` | Desa l’última veritat que el bot ha generat i publicat al mateix tema de Telegram. Així la pots recuperar amb `/veritat`. |
-| `/afegirmemoria text` | Desa una dada compartida per tots els temes del grup. Per exemple, `/afegirmemoria Les sessions dels dijous són a les 18 h.` La IA la tindrà en compte a `/chat` i `/generarveritat`. |
+| `/afegirmemoria text` | Desa una dada compartida per tots els temes del grup. Per exemple, `/afegirmemoria Les sessions dels dijous són a les 18 h.` El bot la tindrà en compte a `/chat` i `/generarveritat`. |
 | `/chat pregunta` | Recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, respon directament al missatge del bot sense repetir `/chat`. |
 | `/saluda` i `/guia` | El bot et saluda o mostra la guia d’ordres del grup. |
 
 ### Com continuar una conversa
 
-Escriu `/chat Què portem al sopar de Nadal?`. Si el bot proposa pizza, prem **Respon** sobre aquella resposta i escriu `I quantes en comprem per a dotze?`. Una altra persona també pot continuar el fil, encara que entremig s’hagi parlat d’una altra cosa. Les respostes d’IA queden vinculades a la pregunta corresponent a Telegram.
+Escriu `/chat Què portem al sopar de Nadal?`. Si el bot proposa pizza, prem **Respon** sobre aquella resposta i escriu `I quantes en comprem per a 12?`. Una altra persona també pot continuar el fil, encara que entremig s’hagi parlat d’una altra cosa. Les respostes queden vinculades a la pregunta corresponent a Telegram.
 
 També pots començar un missatge amb `@ElTeuBot` si Telegram el lliura al bot. Una ordre explícita té prioritat. Per exemple, si respons amb `/capalalbum` a una foto del bot, la desa a l’àlbum. Els missatges entre membres del grup queden fora de l’historial del bot.
 
@@ -91,19 +113,37 @@ El bot prepara les pestanyes quan les necessita. Les llistes de frases i d’ani
 
 A partir de les 12 h, hora de Barcelona, el bot pot publicar la primera veritat pendent i arxivar-la a **Veritats**. Amb la cua buida pot inventar-ne una localment si hi ha noms a **Aniversaris**. Si Telegram deixa un enviament en un estat incert, mira si el missatge ha arribat al grup i fes servir **Aniversaris → Revisa la veritat del dia** al full. Els activadors de Google poden executar-se amb retard.
 
-## Configura la IA opcional
+## Com funciona sense IA
+
+El fitxer porta **`const IA_ACTIVA = false;`** al principi. Mentre valgui `false`, el bot ignora qualsevol clau d’OpenRouter que hi hagi al projecte. No cal esborrar-la ni tocar el full. Pots comprovar el mode amb `/guia`.
+
+* **Xat.** El bot interpreta preguntes habituals amb regles, busca paraules a **Memòria** i **Veritats** i fa servir el fil citat per entendre les rèpliques. Sap proposar plats, calcular racions, resoldre operacions senzilles i seguir les bromes de la colla. Amb el mateix text, dades i context respon igual. Les preguntes obertes sobre temes desconeguts poden rebre una resposta genèrica.
+* **Veritats.** L’ordre combina motius del full amb 60 escenes pròpies i 42 situacions que es poden adaptar a cadascun dels protagonistes. El tema, el contingut actual dels fulls i el nombre de publicacions determinen el resultat. El bot comprova els remats recents i avança el torn quan Telegram confirma la publicació. Les dades que afegiu al full s’aprofiten a la consulta següent.
+* **Cinema.** El bot només descarrega fitxers numerats del [catàleg](./cataleg/) amb una comprovació SHA256. Els textos de les consultes, els missatges del grup i el contingut del full no s’envien a GitHub.
+
+### Com es tria cada resposta
+
+**Xat.** Per comparar textos, el bot normalitza accents i majúscules, descarta paraules habituals i compta una vegada cada paraula compartida. Cada coincidència suma la llargada de la paraula fins a nou punts. Les regles específiques resolen casos com calcular racions o respondre a una salutació. Per exemple, si el missatge anterior proposava pizza, «I quantes per a 12?» recupera el tema i calcula 12 × 3 talls dividit per 8, arrodonit cap amunt. Són 5 pizzes. Per triar entre diferents rèpliques d’una mateixa regla, converteix el text en un índex estable.
+
+**Veritats.** Cada motiu té pistes, un protagonista, un lloc i un acudit propi. Si el tema encaixa directament amb una pista, és prioritari. En cas contrari, es valoren les coincidències dins les sis frases més afins i la presència del motiu al full. El bot combina una empremta numèrica del text i les dades amb el torn de publicació per recórrer les plantilles. També extreu objectes de les frases actuals. Per evitar repeticions compara el text normalitzat, l’inici, el remat i grups de tres paraules consecutives. Si descarta un candidat, passa al següent. Així, la mateixa entrada i el mateix estat donen la mateixa resposta, però cada publicació canvia l’estat.
+
+**Pel·lícules.** Dels 16 blocs es consulten els necessaris per reunir candidats. El títol de referència permet localitzar la fitxa per qualsevol dels noms indexats. Si hi ha diverses versions, l’any entre parèntesis permet precisar quina vols. Els filtres s’apliquen abans de comparar. Els gèneres compartits més específics sumen tres punts cadascun, i drama, comèdia i acció en sumen un. La mateixa direcció suma dos punts, el mateix país en suma un i la proximitat temporal en suma fins a tres. També es tenen en compte les diferències de gènere i format. Amb referència i sorteig, la selecció final surt de fins a dotze candidates ben puntuades. El sorteig ponderat dona més opcions als títols amb més enllaços a Wikimedia. No es repeteix un identificador en una mateixa resposta.
+
+## Activar la IA opcional
+
+Si el grup vol activar la IA, canvia la constant a `const IA_ACTIVA = true;`, configura una clau i actualitza el desplegament. Per tornar al mode local, restaura `false` i torna a publicar el codi. Sense clau es fa servir el mode local.
 
 Crea una clau pròpia a OpenRouter. A Apps Script, obre **Configuració del projecte → Propietats de l’script**, afegeix la propietat `OPENROUTER_API_KEY`, enganxa-hi la clau i desa-la. Prova `/chat quin nom posaries a un cinefòrum de terror?`. El codi demana rutes de preu zero per a l’entrada i la sortida. Els proveïdors gratuïts tenen límits de peticions i de disponibilitat. [Claus d’OpenRouter](https://openrouter.ai/settings/keys) · [Límits del servei](https://openrouter.ai/docs/api/reference/limits)
 
-Per a `/chat` i `/generarveritat`, OpenRouter rep la petició, una descripció de TheMovie, les frases de **Veritats**, les dades de **Memòria** i context de les converses amb la IA del mateix tema. Amb `/generarveritat` rep també les bromes generades recentment al grup per evitar repetir-ne les idees i els remats.
+**Amb la IA activa**, per a `/chat` i `/generarveritat`, OpenRouter rep la petició, una descripció de TheMovie, les frases de **Veritats**, les dades de **Memòria** i context de converses del mateix tema, incloses les registrades en mode local. Amb `/generarveritat` rep també les bromes generades recentment al grup per evitar repetir-ne les idees i els remats. Aviseu el grup abans d’activar aquesta opció.
 
 La pestanya **Missatges i queries al bot** es crea automàticament. El registre comença amb la nova versió. Si respons a un missatge anterior del bot, pot aprofitar els primers 700 caràcters de la resposta que Telegram li adjunta. Si cites una altra persona, el text citat queda fora de la consulta.
 
-Tothom dins del tema comparteix el context. Als grups sense temes és comú a tot el grup. La IA prioritza el fil al qual respons, les converses recents i les anteriors amb paraules en comú amb la petició. El full conserva totes les files, però el bot limita el context de conversa a uns 24.000 caràcters per petició. Les ordres sense IA queden fora d’aquest context general. Si respons directament al resultat d’una ordre, el bot pot fer servir la resposta citada. El bot distingeix els participants sense passar els seus identificadors de Telegram al model.
+Tothom dins del tema comparteix el context. Als grups sense temes és comú a tot el grup. El bot prioritza el fil al qual respons, les converses recents i les anteriors amb paraules en comú amb la petició. El full conserva totes les files i el context de conversa admet uns 24.000 caràcters per petició. El context general prové de `/chat`, `/generarveritat` i `/recomanarpelis`. Si respons directament al resultat d’una ordre, el bot pot fer servir la resposta citada.
 
 Aviseu el grup que es desen les consultes. Si voleu retirar un intercanvi de l’historial, esborreu-ne les files al full privat. Esborrar un missatge a Telegram no n’elimina la còpia del full. Les dades desades amb `/afegirmemoria` i les veritats es gestionen a les seves pestanyes respectives.
 
-Per a les recomanacions, el bot consulta la Viquipèdia amb el títol i pot passar al model les preferències i les fitxes que ha trobat. Sense clau, les consultes per títol encara poden retornar enllaços si s’han trobat pel·lícules relacionades. Les puntuacions, els plans, els aniversaris, l’àlbum i els cartells funcionen sense OpenRouter.
+Amb la IA activa, les recomanacions en text lliure poden consultar la Viquipèdia i passar al model les preferències i les fitxes trobades. El sorteig sense arguments i els filtres amb nom sempre fan servir el catàleg. Les puntuacions, els plans, els aniversaris, l’àlbum i els cartells funcionen sense OpenRouter.
 
 El bot demana primer [Muse Ember 1.1 gratuït](https://openrouter.ai/meta/muse-ember-1.1:free) per a les tres ordres d’IA. Cada consulta té fins a tres minuts des que comença a processar-se. Si el model falla temporalment o retorna una resposta buida, el bot pot fer dos reintents amb altres rutes gratuïtes dins del temps que queda. L’espera a la cua i el lliurament a Telegram poden afegir temps.
 
@@ -136,7 +176,7 @@ Qualsevol persona de la comunitat pot proposar una idea, comunicar un error o en
    ```
 
    Tria un nom de branca que descrigui el canvi. Qualsevol persona pot clonar el projecte. Per pujar-hi la teva branca, et cal permís d’escriptura en aquest repositori. Si encara et falta, demana’l a qui administra TheMovieUPC. Pots provar el canvi amb el teu bot, un grup de proves i un full buit.
-2. Trobaràs tot el codi a [Cumpleanos.gs](./Cumpleanos.gs). `doPost` rep el webhook i `leerComandos` gestiona la consulta periòdica. `responderComando_` distribueix les ordres. `processarCuaIA_` permet executar fins a tres consultes d’IA alhora. Les operacions que modifiquen dades compartides utilitzen bloquejos i identificadors per gestionar els reintents.
+2. Trobaràs el codi del bot a [Cumpleanos.gs](./Cumpleanos.gs). `doPost` rep el webhook i `leerComandos` gestiona la consulta periòdica. `responderComando_` distribueix les ordres. `processarCuaIA_` permet executar fins a tres consultes alhora en tots dos modes. Les operacions que modifiquen dades compartides utilitzen bloquejos i identificadors per gestionar els reintents.
 3. Si afegeixes una ordre, revisa `COMANDES`, `GUIA_DEL_BOT`, el gestor corresponent i el menú de Telegram a `instalarComandos_`. Si canvies el menú de Telegram, actualitza el marcador de versió a `actualitzarFullVinculat_` perquè arribi als grups ja vinculats. Actualitza també els exemples d’aquest README.
 4. Prova el recorregut sencer al teu grup. Per exemple, per a un canvi de fototeca, desa la mateixa foto des de dos comptes, revisa que hi hagi una sola fila a **Fototeca** i recupera-la amb `/obrelalbum`.
 5. Revisa els canvis amb `git diff`, afegeix els fitxers que hagis modificat amb `git add` i crea el commit. Puja la branca amb `git push -u origin HEAD`. A GitHub, obre una *pull request* de la teva branca cap a `main`. Explica què has canviat i com ho has provat, amb dades fictícies a les captures i als exemples. [Pull requests de TheMovieBot](https://github.com/themovieupc/themoviebot/pulls)

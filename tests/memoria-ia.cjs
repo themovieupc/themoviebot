@@ -45,7 +45,7 @@ function grup() {
       return {getResponseCode: () => estat, getContentText: () => JSON.stringify(cos)};
     }}
   });
-  vm.runInContext(codi, ctx);
+  vm.runInContext(codi.replace('const IA_ACTIVA = false;', 'const IA_ACTIVA = true;'), ctx);
   ctx.prepararVeritats_ = () => ({});
   ctx.textosDeVeritats_ = () => ['Una veritat de prova.'];
   ctx.telegram_ = (_, metode, dades) => { trameses.push(dades.text); };
