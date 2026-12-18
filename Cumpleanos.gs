@@ -3105,7 +3105,7 @@ function publicarVeritatDiaria_(props, config, ara) {
   props.setProperty('PUBLICACIO_VERITAT', JSON.stringify(publicacio));
   let missatge;
   try {
-    missatge = telegram_(config.TOKEN, 'sendMessage', {chat_id: config.GRUPO, text: 'Veritat del día: ' + frase});
+    missatge = telegram_(config.TOKEN, 'sendMessage', {chat_id: config.GRUPO, text: 'Veritat del dia: ' + frase});
   } catch (error) {
     // Si Telegram ha rebutjat l’enviament de manera explícita, és segur reintentar-lo.
     if (error.codigo >= 400 && error.codigo < 500 && error.codigo !== 408) {
