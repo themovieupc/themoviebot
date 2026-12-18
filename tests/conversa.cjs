@@ -83,6 +83,38 @@ function grup(mode, ambIA = true, executarCua = ambIA) {
 }
 
 for (const mode of ['webhook', 'consulta']) {
+  test('/afegirveritat desa el text citat o la frase explícita en mode ' + mode, () => {
+    const {ctx, dir, files, bot, lliurar, config} = grup(mode, false);
+    const veritats = [];
+    ctx.prepararVeritats_ = () => ({
+      getLastRow: () => veritats.length + 1, getMaxRows: () => 1000,
+      getRange: () => ({setRichTextValue: valor => veritats.push(valor.text)})
+    });
+    ctx.textosDeVeritats_ = () => veritats;
+    const citat = {chat: {id: -42}, message_id: 18, from: {id: 902}, text: 'Una sessió\namb crispetes 🍿'};
+    const desada = dir('/afegirveritat', '', {reply_to_message: citat});
+    assert.match(desada.text, /Veritat desada/);
+    assert.equal(files[1][2], '/afegirveritat');
+    lliurar();
+    assert.deepEqual(veritats, [citat.text]);
+    assert.match(dir('/afegirveritat', '', {reply_to_message: citat}).text, /ja és a la llista/);
+    dir('/afegirveritat Una altra frase', '', {reply_to_message: citat});
+    dir('/afegirveritat Sense cita', '');
+    dir('/afegirveritat@Prova_Bot', '', {reply_to_message: {chat: citat.chat, caption: 'Peu de foto'}});
+    const llarga = '=Una pel·lícula ' + '🎬'.repeat(2500);
+    dir('/afegirveritat', '', {reply_to_message: {...citat, from: bot, text: llarga}});
+    assert.deepEqual(veritats, [citat.text, 'Una altra frase', 'Sense cita', 'Peu de foto', llarga]);
+    assert.ok(!Object.keys(config).some(k => /^(TEXTO_|TG_PENDIENTE_)/.test(k)));
+    assert.doesNotMatch(JSON.stringify(files), /crispetes|Peu de foto|🎬/);
+  });
+
+  test('/afegirveritat demana una frase si no hi ha text per desar en mode ' + mode, () => {
+    const {dir} = grup(mode, false);
+    for (const resposta of [undefined, {chat: {id: -42}, sticker: {}}, {chat: {id: -43}, text: 'Un altre grup'}]) {
+      assert.match(dir('/afegirveritat', '', {reply_to_message: resposta}).text, /respon.*missatge/i);
+    }
+  });
+
   for (const ambIA of [false, true]) {
     test('Citar el bot sense cridar-lo queda fora del xat i de l’historial en mode ' + mode +
       (ambIA ? ' amb IA' : ' sense IA'), () => {

@@ -71,7 +71,8 @@ El sorteig tria blocs a l’atzar i afavoreix les obres amb més enllaços entre
 
 | Ordre | Què fa |
 | --- | --- |
-| `/veritat` o `/fet` | Tria a l’atzar una de les frases desades. Pots estrenar el recull amb `/afegirveritat La sessió comença quan trobem el cable HDMI.` |
+| `/veritat` o `/fet` | Tria a l’atzar una de les frases desades. |
+| `/afegirveritat [frase]` | Respon a un missatge amb `/afegirveritat` per desar-ne el text o el peu de foto. Si escrius una frase després de l’ordre, es desa la frase que has escrit. Per exemple, `/afegirveritat La sessió comença quan trobem el cable HDMI.` |
 | `/eliminarveritat frase exacta` | Esborra la frase indicada. Cada persona pot fer una eliminació efectiva cada tres hores. |
 | `/generarveritat [tema]` | Inventa una frase amb el to del grup. Recorda les últimes 12 bromes publicades entre tots els temes, encara que ningú les hagi guardades. Amb `/guardarveritat` pots afegir la del teu tema a la col·lecció de `/veritat`. |
 | `/guardarveritat` | Desa l’última veritat que el bot ha generat i publicat al mateix tema de Telegram. Així la pots recuperar amb `/veritat`. |

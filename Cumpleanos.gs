@@ -43,7 +43,7 @@ const GUIA_DEL_BOT = [
     '/saluda — rep una salutació del bot.\n' +
     '/tria 1. opció 2. opció — tria a l’atzar entre dues opcions o més.\n' +
     '/veritat o /fet — llegeix una veritat a l’atzar.\n' +
-    '/afegirveritat frase — desa una veritat nova.\n' +
+    '/afegirveritat [frase] — escriu la frase o respon a un missatge per desar-ne el text.\n' +
     '/eliminarveritat frase exacta — esborra una veritat cada 3 h per persona.\n' +
     '/generarveritat [tema] — inventa una veritat nova a partir de les bromes del grup.\n' +
     '/guardarveritat — desa l’última veritat generada en aquest tema.\n' +
@@ -480,7 +480,7 @@ function actualitzarFullVinculat_(props, config) {
   if (config.LLIBRE_VERITATS_PENDENTS !== config.LIBRO) {
     prepararPendents_(SpreadsheetApp.openById(config.LIBRO), props);
   }
-  const versio = 'ordres-22/' + config.GRUPO + '/' + config.USUARIO_BOT;
+  const versio = 'ordres-23/' + config.GRUPO + '/' + config.USUARIO_BOT;
   const periode = config.LIBRO + '/' + Utilities.formatDate(new Date(), ZONA, 'yyyy-MM');
   if (config.CALENDARI_MES === periode && config.VERSIO_ORDRES === versio) return;
   const llibre = SpreadsheetApp.openById(config.LIBRO);
@@ -645,7 +645,7 @@ function instalarComandos_(token, grupo, usuario, props, libro) {
       {command: 'esborrarplan', description: 'Esborra un pla amb /esborrarplan ID'},
       {command: 'veritat', description: 'Digues una veritat de TheMovie a l’atzar'},
       {command: 'fet', description: 'Llegeix una veritat a l’atzar, com /veritat'},
-      {command: 'afegirveritat', description: 'Desa una frase amb /afegirveritat La teva frase'},
+      {command: 'afegirveritat', description: 'Desa la frase que escrius o el text del missatge al qual respons'},
       {command: 'eliminarveritat', description: 'Esborra una veritat pel text exacte, una per persona cada 3 h'},
       {command: 'afegircumple', description: 'Apunta un aniversari amb /afegircumple DD/MM Nom'},
       {command: 'esborrarcumple', description: 'Esborra un aniversari amb /esborrarcumple DD/MM Nom'},
@@ -825,13 +825,13 @@ function doPost(e) {
 }
 
 function pendentDelMissatge_(m, config, id) {
-  // No posem a la cua el missatge citat d’un altre membre ni les seves dades.
+  // De les cites d’altres membres només conservem el text sol·licitat amb /afegirveritat.
   return {bot: config.USUARIO_BOT, id, mensaje: {
     chat: {id: m.chat.id}, message_id: m.message_id, date: m.date, text: m.text.trim(),
     from: m.from && {id: m.from.id, is_bot: m.from.is_bot},
     sender_chat: m.sender_chat && {id: m.sender_chat.id},
     is_topic_message: m.is_topic_message, message_thread_id: m.message_thread_id,
-    citaBot: m.citaBot, xatImplicit: m.xatImplicit
+    citaBot: m.citaBot, xatImplicit: m.xatImplicit, ordreOriginal: m.ordreOriginal
   }};
 }
 
@@ -1103,9 +1103,16 @@ function missatgeAmbOrdre_(m, config) {
   const xatImplicit = !!mencio && mencio[1].toLowerCase() === config.USUARIO_BOT;
   if (m.from?.is_bot || (!xatImplicit && !text.startsWith('/'))) return m;
   const citat = m.reply_to_message;
-  const esResposta = citat?.from?.is_bot && String(citat.from.id) === compteDelBot_(config) &&
-    citat.chat?.id === m.chat.id && citat.message_id > 0 && !citat.forum_topic_created &&
+  const mateixTema = citat && citat.chat?.id === m.chat.id && !citat.forum_topic_created &&
     (!citat.is_topic_message || citat.message_thread_id === m.message_thread_id);
+  const esResposta = mateixTema && citat.from?.is_bot && String(citat.from.id) === compteDelBot_(config) && citat.message_id > 0;
+  const ordre = mateixTema && ordreDelGrup_(text);
+  if (ordre && !ordre[3] && COMANDES[ordre[1].toLowerCase()] === 'afegirveritat') {
+    // La cua ja divideix els arguments llargs. A l’historial només hi va l’ordre original.
+    const frase = (citat.text || citat.caption || '').trim();
+    if (frase) return {...m, text: text + ' ' + frase, ordreOriginal: text,
+      citaBot: esResposta ? {id: citat.message_id} : undefined};
+  }
   // El fragment permet reprendre també una resposta anterior a la instal·lació de l’historial.
   const citaBot = esResposta ? {id: citat.message_id,
     text: Array.from(citat.text || citat.caption || '').slice(0, 700).join('')} : undefined;
@@ -1672,7 +1679,7 @@ function autorDelMissatge_(m) {
 // S’executa amb el bloqueig del projecte i només després que Telegram confirmi l’enviament.
 function registrarResposta_(config, props, m, ordre, idResposta, resposta) {
   const data = Utilities.formatDate(new Date(m.date * 1000), ZONA, 'yyyy-MM-dd HH:mm:ss');
-  const consulta = m.xatImplicit ? m.text.slice('/chat '.length) : m.text;
+  const consulta = m.xatImplicit ? m.text.slice('/chat '.length) : m.ordreOriginal || m.text;
   const camps = [data, autorDelMissatge_(m), consulta, resposta, ordre, config.GRUPO, compteDelBot_(config),
     temaDelMissatge_(m), m.message_id, idResposta, m.citaBot?.id || ''].map(String);
   try {
@@ -2228,7 +2235,7 @@ const REPLIQUES_LOCALS = [
     'Mira /calendari 14 per veure què tenim les dues setmanes vinents. Si hi diu «pendent de sala», ja tens el gènere de la sessió. Suspens.'
   ]],
   [/com.*(?:guardo|guardar|deso|desar).*(?:foto|imatge)|com.*album/, ['Respon a la foto amb /capalalbum o reacciona-hi amb 🍓 si soc administrador. Amb /obrelalbum en recuperes una a l’atzar.']],
-  [/guardar.*veritat|com.*afegir.*veritat/, ['Per conservar la darrera que he inventat en aquest tema, /guardarveritat. Si és teva, /afegirveritat i la frase.']],
+  [/guardar.*veritat|com.*afegir.*veritat/, ['Per conservar la darrera que he inventat en aquest tema, /guardarveritat. Per desar una altra frase, escriu-la després de /afegirveritat o respon al missatge amb aquesta ordre.']],
   [/expressament|com.*(?:recordar|memoria)|que recordes|que guardes|privacitat|historial/, [
     'El full desa les consultes que em feu i el que responc. Segueixo el fil dins del tema. Amb /afegirmemoria pots deixar una dada per a tot el grup.'
   ]],
@@ -3140,7 +3147,7 @@ function revisarVeritatDiaria_() {
 
 function gestionarVerdad_(comando, argumento, libroId) {
   const frase = argumento.trim();
-  if (comando === 'afegirveritat' && !frase) return 'Escriu /afegirveritat i, a continuació, la frase que vols desar.';
+  if (comando === 'afegirveritat' && !frase) return 'Escriu /afegirveritat seguit de la frase o respon amb /afegirveritat a un missatge amb text.';
   const llibre = SpreadsheetApp.openById(libroId);
   const hoja = prepararVeritats_(llibre);
   const frases = textosDeVeritats_(hoja).filter(Boolean);
