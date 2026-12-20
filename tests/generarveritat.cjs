@@ -23,7 +23,7 @@ function grup() {
   const enviades = [];
   ctx.prepararVeritats_ = () => ({});
   ctx.textosDeVeritats_ = () => [...desades];
-  ctx.gestionarVerdad_ = (_, text) => { desades.push(text); return 'Veritat desada!'; };
+  ctx.gestionarRecull_ = (_, text) => { desades.push(text); return 'Veritat desada!'; };
   ctx.telegram_ = (_, metode, dades) => { assert.equal(metode, 'sendMessage'); enviades.push(dades.text); };
   const generar = () => ctx.calcularRespostaIA_('generarveritat', tema, {...config});
   function enviar(id, fil, resultat, ordre = '/generarveritat ' + tema) {

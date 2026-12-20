@@ -7,6 +7,35 @@ const test = require('node:test');
 
 const codi = fs.readFileSync(path.join(__dirname, '..', 'Cumpleanos.gs'), 'utf8');
 
+function fullDeFrases(nom) {
+  const files = [], marques = new Map();
+  return {
+    files, getName: () => nom, getLastRow: () => files.length, getMaxRows: () => 1000,
+    setFrozenRows() {}, setColumnWidth() {},
+    getRange(fila, col, n = 1) {
+      if (typeof fila === 'string') {
+        const entrada = files[Number(fila.split(':')[0]) - 1];
+        return {addDeveloperMetadata: clau => marques.set(entrada, clau)};
+      }
+      assert.equal(col, 1);
+      return {
+        getValue: () => files[fila - 1][0],
+        getDisplayValue: () => files[fila - 1][0],
+        getDisplayValues: () => files.slice(fila - 1, fila - 1 + n),
+        setValue(valor) { assert.equal(fila, 1); files[0] = [valor]; },
+        setRichTextValue(valor) { files[fila - 1] = [valor.text]; }
+      };
+    },
+    createDeveloperMetadataFinder: () => ({withKey: clau => ({
+      find: () => [...marques].filter(([, k]) => k === clau).map(([fila]) => ({
+        getLocation: () => ({getRow: () => ({getRow: () => files.indexOf(fila) + 1})}),
+        remove: () => marques.delete(fila)
+      }))
+    })}),
+    deleteRow(fila) { marques.delete(files[fila - 1]); files.splice(fila - 1, 1); }
+  };
+}
+
 function grup(mode, ambIA = true, executarCua = ambIA) {
   const config = {GRUPO: '-42', LIBRO: 'llibre', USUARIO_BOT: 'prova_bot', TOKEN: '17:prova',
     OPENROUTER_API_KEY: 'prova', COMANDOS_DESDE: '1', RAPIDO_CLAVE: 'ruta'};
@@ -31,9 +60,15 @@ function grup(mode, ambIA = true, executarCua = ambIA) {
     }
   };
   const nom = 'Missatges i queries al bot';
+  const reculls = new Map();
   const llibre = {
-    getSheetByName: titol => titol === nom && files.length ? full : null,
-    insertSheet(titol) { assert.equal(titol, nom); return full; }
+    getSheetByName: titol => titol === nom && files.length ? full : reculls.get(titol),
+    insertSheet(titol) {
+      if (titol === nom) return full;
+      assert.ok(!reculls.has(titol));
+      reculls.set(titol, fullDeFrases(titol));
+      return reculls.get(titol);
+    }
   };
   const ctx = vm.createContext({
     PropertiesService: {getScriptProperties: () => props},
@@ -51,8 +86,6 @@ function grup(mode, ambIA = true, executarCua = ambIA) {
   vm.runInContext(ambIA ? codi.replace('const IA_ACTIVA = false;', 'const IA_ACTIVA = true;') : codi, ctx);
   ctx.esActivador_ = () => true;
   ctx.actualitzarFullVinculat_ = ctx.publicarVeritatDiaria_ = ctx.felicitarSiToca_ = () => {};
-  ctx.prepararVeritats_ = () => ({});
-  ctx.textosDeVeritats_ = () => [];
   let actual, id = 100, resposta, fallar = false;
   const bot = {id: 17, is_bot: true};
   ctx.consultarModel_ = (_, instruccio, dades) => {
@@ -79,31 +112,26 @@ function grup(mode, ambIA = true, executarCua = ambIA) {
     resposta = sortida;
     return lliurar();
   }
-  return {ctx, config, dir, lliurar, files, consultes, enviats, avisos, activadors, bot, tall: () => { fallar = true; }};
+  return {ctx, config, dir, lliurar, files, reculls, consultes, enviats, avisos, activadors, bot, tall: () => { fallar = true; }};
 }
 
 for (const mode of ['webhook', 'consulta']) {
   test('/afegirveritat desa el text citat o la frase explícita en mode ' + mode, () => {
-    const {ctx, dir, files, bot, lliurar, config} = grup(mode, false);
-    const veritats = [];
-    ctx.prepararVeritats_ = () => ({
-      getLastRow: () => veritats.length + 1, getMaxRows: () => 1000,
-      getRange: () => ({setRichTextValue: valor => veritats.push(valor.text)})
-    });
-    ctx.textosDeVeritats_ = () => veritats;
+    const {dir, files, bot, lliurar, config, reculls} = grup(mode, false);
+    const veritats = () => reculls.get('Veritats').files.slice(1).map(([text]) => text);
     const citat = {chat: {id: -42}, message_id: 18, from: {id: 902}, text: 'Una sessió\namb crispetes 🍿'};
     const desada = dir('/afegirveritat', '', {reply_to_message: citat});
     assert.match(desada.text, /Veritat desada/);
     assert.equal(files[1][2], '/afegirveritat');
     lliurar();
-    assert.deepEqual(veritats, [citat.text]);
+    assert.deepEqual(veritats(), [citat.text]);
     assert.match(dir('/afegirveritat', '', {reply_to_message: citat}).text, /ja és a la llista/);
     dir('/afegirveritat Una altra frase', '', {reply_to_message: citat});
     dir('/afegirveritat Sense cita', '');
     dir('/afegirveritat@Prova_Bot', '', {reply_to_message: {chat: citat.chat, caption: 'Peu de foto'}});
     const llarga = '=Una pel·lícula ' + '🎬'.repeat(2500);
     dir('/afegirveritat', '', {reply_to_message: {...citat, from: bot, text: llarga}});
-    assert.deepEqual(veritats, [citat.text, 'Una altra frase', 'Sense cita', 'Peu de foto', llarga]);
+    assert.deepEqual(veritats(), [citat.text, 'Una altra frase', 'Sense cita', 'Peu de foto', llarga]);
     assert.ok(!Object.keys(config).some(k => /^(TEXTO_|TG_PENDIENTE_)/.test(k)));
     assert.doesNotMatch(JSON.stringify(files), /crispetes|Peu de foto|🎬/);
   });
@@ -113,6 +141,90 @@ for (const mode of ['webhook', 'consulta']) {
     for (const resposta of [undefined, {chat: {id: -42}, sticker: {}}, {chat: {id: -43}, text: 'Un altre grup'}]) {
       assert.match(dir('/afegirveritat', '', {reply_to_message: resposta}).text, /respon.*missatge/i);
     }
+  });
+
+  test('Les ordres d’afegir dubtes i mentides accepten el text citat dins del mateix tema en mode ' + mode, () => {
+    const {dir, files, reculls} = grup(mode, false);
+    const citat = {chat: {id: -42}, message_id: 18, from: {id: 902}, is_topic_message: true,
+      message_thread_id: 7, text: 'On és el projector?'};
+    dir('/afegirdubte', '', {reply_to_message: citat});
+    dir('/afegirmentida@Prova_Bot', '', {reply_to_message: {...citat, text: '', caption: 'El tenim a mà.'}});
+    dir('/afegirdubte Una altra pregunta?', '', {reply_to_message: citat});
+    dir('/afegirmentida', '', {reply_to_message: {...citat, message_thread_id: 8}});
+    dir('/mentida', '', {reply_to_message: citat});
+    assert.deepEqual(reculls.get('Dubtes').files, [['Dubte'], [citat.text], ['Una altra pregunta?']]);
+    assert.deepEqual(reculls.get('Mentides').files, [['Mentida'], ['El tenim a mà.']]);
+    assert.equal(files[1][2], '/afegirdubte');
+    assert.equal(files[2][2], '/afegirmentida@Prova_Bot');
+  });
+
+  test('Els dubtes i les mentides només es desen amb les ordres d’afegir en mode ' + mode, () => {
+    const {ctx, dir, reculls, consultes, activadors, avisos} = grup(mode);
+    for (const [ordre, nom, cap, frase] of [
+      ['dubte', 'Dubtes', 'Dubte', 'Qui té el cable HDMI?'],
+      ['mentida', 'Mentides', 'Mentida', 'Sempre comencem puntuals.']
+    ]) {
+      assert.ok(dir('/' + ordre + ' No ho desis').text.includes('/afegir' + ordre));
+      assert.ok(dir('/afegir' + ordre).text.includes('/afegir' + ordre));
+      assert.ok(!reculls.has(nom));
+      assert.match(dir('/' + ordre).text, /Encara no hi ha cap/);
+      assert.deepEqual(reculls.get(nom).files, [[cap]]);
+      const resposta = dir('/afegir' + ordre + '@prova_bot ' + frase);
+      assert.equal(resposta.message_thread_id, 7);
+      assert.match(resposta.text, /desat|desada/);
+      assert.match(dir('/afegir' + ordre + ' ' + frase.toUpperCase()).text, /ja és a la llista/);
+      dir('/' + ordre + ' No ho desis');
+      dir('/afegir' + ordre + ' =1+1');
+      assert.deepEqual(reculls.get(nom).files, [[cap], [frase], ['=1+1']]);
+      vm.runInContext('Math.random = () => 0', ctx);
+      assert.equal(dir('/' + ordre + '@prova_bot').text, frase);
+      vm.runInContext('Math.random = () => 0.99', ctx);
+      assert.equal(dir('/' + ordre).text, '=1+1');
+    }
+    assert.deepEqual([...reculls.keys()], ['Dubtes', 'Mentides']);
+    assert.deepEqual(consultes, []);
+    assert.deepEqual(activadors, []);
+    assert.deepEqual(avisos, []);
+  });
+
+  test('El text exacte i el límit d’eliminacions són independents per recull en mode ' + mode, () => {
+    const {dir, config, reculls, avisos} = grup(mode, false);
+    const frase = 'És avui? 🎬';
+    const ordres = ['dubte', 'mentida', 'veritat'];
+    for (const ordre of ordres) {
+      dir('/afegir' + ordre + ' ' + frase);
+      dir('/afegir' + ordre + ' Segona frase');
+    }
+    for (const ordre of ordres) {
+      const baixa = '/eliminar' + ordre;
+      assert.ok(dir(baixa).text.includes(baixa));
+      assert.match(dir(baixa + ' És avui?').text, /Conserves el torn/);
+      assert.match(dir(baixa + '@prova_bot ' + frase).text, /Ja no sortirà/);
+      assert.equal(dir('/' + ordre).text, 'Segona frase');
+      assert.match(dir(baixa + ' Segona frase').text, /Hi pots tornar/);
+      assert.match(dir(baixa + ' Segona frase', '', {from: {id: 902}}).text, /Ja no sortirà/);
+      assert.match(dir('/' + ordre).text, /Encara no hi ha cap/);
+    }
+    assert.deepEqual(reculls.get('Dubtes').files, [['Dubte']]);
+    assert.deepEqual(reculls.get('Mentides').files, [['Mentida']]);
+    assert.deepEqual(reculls.get('Veritats').files, [['Veritat']]);
+    assert.ok(!Object.keys(config).some(k => k.startsWith('BAIXA_')));
+    assert.deepEqual(avisos, []);
+  });
+
+  test('Reintentar una eliminació no esborra el dubte que es torna a afegir en mode ' + mode, () => {
+    const {ctx, config, dir, lliurar, tall, reculls, enviats} = grup(mode, false);
+    dir('/afegirdubte On és la clau?');
+    tall();
+    const eliminar = () => dir('/eliminardubte On és la clau?');
+    if (mode === 'consulta') assert.throws(eliminar, /Telegram/);
+    else eliminar();
+    assert.deepEqual(reculls.get('Dubtes').files, [['Dubte']]);
+    ctx.gestionarRecull_('afegirdubte', 'On és la clau?', config.LIBRO);
+    lliurar();
+    assert.match(enviats.at(-1).text, /Dubte eliminat/);
+    assert.equal(dir('/dubte').text, 'On és la clau?');
+    assert.ok(!Object.keys(config).some(k => k.startsWith('BAIXA_')));
   });
 
   for (const ambIA of [false, true]) {
@@ -132,7 +244,7 @@ for (const mode of ['webhook', 'consulta']) {
   }
 
   test('Mode local, /chat amb cita i desament del torn en mode ' + mode, () => {
-    const {ctx, config, dir, files, consultes, enviats, activadors, lliurar} = grup(mode, false);
+    const {ctx, config, dir, files, reculls, consultes, enviats, activadors, lliurar} = grup(mode, false);
     vm.runInContext('Math.random = () => { throw Error("No s’espera atzar"); }', ctx);
     config.RESPOSTA_IA_prova_bot_101 = JSON.stringify({text: 'Resposta del model anterior'});
     const missatge = dir('/chat Qui té el pal de la DEFIB?', '');
@@ -144,10 +256,8 @@ for (const mode of ['webhook', 'consulta']) {
     assert.equal(files[3][3], broma.text);
     assert.equal(config['ULTIMA_GENERADA/prova_bot/llibre/-42/7'], broma.text);
     lliurar();
-    const desades = [];
-    ctx.gestionarVerdad_ = (_, text) => { desades.push(text); return 'Veritat desada!'; };
     dir('/guardarveritat', '');
-    assert.deepEqual(desades, [broma.text]);
+    assert.deepEqual(reculls.get('Veritats').files, [['Veritat'], [broma.text]]);
     assert.equal(enviats.length, 4);
     assert.equal(consultes.length, 0);
     assert.deepEqual(activadors, []);

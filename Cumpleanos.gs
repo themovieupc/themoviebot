@@ -4,7 +4,7 @@
 const IA_ACTIVA = false;
 const ZONA = 'Europe/Madrid';
 const HORA_AVISO = 8;
-const ESPERA_ELIMINAR_VERITAT = 3 * 60 * 60 * 1000;
+const ESPERA_ELIMINAR_FRASE = 3 * 60 * 60 * 1000;
 const INICI_VERITAT_DIARIA = '2026-11-26';
 const PESTANYA_PENDENTS = 'Veritats pendents';
 const PESTANA = 'Aniversaris';
@@ -22,6 +22,8 @@ const COMANDES = {
   aniversaris: 'aniversaris', veurecumples: 'aniversaris',
   calendari: 'calendari', consultarcalendari: 'calendari',
   afegirplan: 'afegirplan', modificarplan: 'modificarplan', esborrarplan: 'esborrarplan',
+  dubte: 'dubte', afegirdubte: 'afegirdubte', eliminardubte: 'eliminardubte',
+  mentida: 'mentida', afegirmentida: 'afegirmentida', eliminarmentida: 'eliminarmentida',
   veritat: 'veritat', fet: 'veritat', verdad: 'veritat', eliminarveritat: 'eliminarveritat',
   afegirveritat: 'afegirveritat', anadirverdad: 'afegirveritat', añadirverdad: 'afegirveritat'
 };
@@ -44,9 +46,16 @@ const GUIA_DEL_BOT = [
     '/tria 1. opció 2. opció — tria a l’atzar entre dues opcions o més.\n' +
     '/veritat o /fet — llegeix una veritat a l’atzar.\n' +
     '/afegirveritat [frase] — escriu la frase o respon a un missatge per desar-ne el text.\n' +
-    '/eliminarveritat frase exacta — esborra una veritat cada 3 h per persona.\n' +
+    '/eliminarveritat frase exacta — esborra una veritat.\n' +
     '/generarveritat [tema] — inventa una veritat nova a partir de les bromes del grup.\n' +
     '/guardarveritat — desa l’última veritat generada en aquest tema.\n' +
+    '/dubte — treu un dubte a l’atzar.\n' +
+    '/afegirdubte [text] — desa el dubte que escrius o el missatge que cites.\n' +
+    '/eliminardubte text exacte — esborra un dubte.\n' +
+    '/mentida — treu una mentida a l’atzar.\n' +
+    '/afegirmentida [text] — desa la mentida que escrius o el missatge que cites.\n' +
+    '/eliminarmentida text exacte — esborra una mentida.\n' +
+    'Cada persona pot esborrar una frase de cada recull cada 3 h.\n' +
     '/afegirmemoria text — desa una dada del grup perquè /chat i /generarveritat la tinguin en compte.\n' +
     '/chat pregunta — recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, cita la resposta i comença el missatge amb /chat o amb una menció al bot.\n' +
     'El full desa les consultes al bot i les seves respostes. Els altres missatges del grup queden fora de l’historial.\n' +
@@ -480,7 +489,7 @@ function actualitzarFullVinculat_(props, config) {
   if (config.LLIBRE_VERITATS_PENDENTS !== config.LIBRO) {
     prepararPendents_(SpreadsheetApp.openById(config.LIBRO), props);
   }
-  const versio = 'ordres-23/' + config.GRUPO + '/' + config.USUARIO_BOT;
+  const versio = 'ordres-24/' + config.GRUPO + '/' + config.USUARIO_BOT;
   const periode = config.LIBRO + '/' + Utilities.formatDate(new Date(), ZONA, 'yyyy-MM');
   if (config.CALENDARI_MES === periode && config.VERSIO_ORDRES === versio) return;
   const llibre = SpreadsheetApp.openById(config.LIBRO);
@@ -647,6 +656,12 @@ function instalarComandos_(token, grupo, usuario, props, libro) {
       {command: 'fet', description: 'Llegeix una veritat a l’atzar, com /veritat'},
       {command: 'afegirveritat', description: 'Desa la frase que escrius o el text del missatge al qual respons'},
       {command: 'eliminarveritat', description: 'Esborra una veritat pel text exacte, una per persona cada 3 h'},
+      {command: 'dubte', description: 'Treu un dubte del grup a l’atzar'},
+      {command: 'afegirdubte', description: 'Desa un dubte amb /afegirdubte Qui té el cable HDMI?'},
+      {command: 'eliminardubte', description: 'Esborra un dubte pel text exacte, un per persona cada 3 h'},
+      {command: 'mentida', description: 'Treu una mentida del grup a l’atzar'},
+      {command: 'afegirmentida', description: 'Desa una mentida amb /afegirmentida Sempre comencem puntuals.'},
+      {command: 'eliminarmentida', description: 'Esborra una mentida pel text exacte, una per persona cada 3 h'},
       {command: 'afegircumple', description: 'Apunta un aniversari amb /afegircumple DD/MM Nom'},
       {command: 'esborrarcumple', description: 'Esborra un aniversari amb /esborrarcumple DD/MM Nom'},
       {command: 'aniversaris', description: 'Consulta els aniversaris de 7 dies o tria’n més amb /aniversaris 30'}
@@ -825,7 +840,7 @@ function doPost(e) {
 }
 
 function pendentDelMissatge_(m, config, id) {
-  // De les cites d’altres membres només conservem el text sol·licitat amb /afegirveritat.
+  // De les cites d’altres membres només conservem el text que s’ha demanat afegir a un recull.
   return {bot: config.USUARIO_BOT, id, mensaje: {
     chat: {id: m.chat.id}, message_id: m.message_id, date: m.date, text: m.text.trim(),
     from: m.from && {id: m.from.id, is_bot: m.from.is_bot},
@@ -884,13 +899,11 @@ function procesarEvento_(id, mensaje, config, props) {
   if (COMANDES[ordre[1].toLowerCase()] === 'esborraraniversari') {
     props.deleteProperty('BAIXA_ANIVERSARI_' + config.USUARIO_BOT + '_' + id);
   }
-  if (COMANDES[ordre[1].toLowerCase()] === 'eliminarveritat') {
-    props.deleteProperty('BAIXA_VERITAT_' + config.USUARIO_BOT + '_' + id);
-  }
   if (COMANDES[ordre[1].toLowerCase()] === 'tria') {
     props.deleteProperty('TRIA_' + config.USUARIO_BOT + '_' + id);
   }
   const comanda = COMANDES[ordre[1].toLowerCase()];
+  if (BAIXES_RECULL[comanda]) props.deleteProperty(clauBaixaRecull_(BAIXES_RECULL[comanda], config, id));
   if (comanda === 'treudelalbum') props.deleteProperty('BAIXA_FOTO_' + config.USUARIO_BOT + '_' + id);
   if (comanda === 'veureimatgerandom' || comanda === 'fercartell') props.deleteProperty('FOTO_' + config.USUARIO_BOT + '_' + id);
   if (comanda === 'ratejarpeli' || comanda === 'guardarveritat' || ORDRES_IA.includes(comanda)) {
@@ -1107,7 +1120,7 @@ function missatgeAmbOrdre_(m, config) {
     (!citat.is_topic_message || citat.message_thread_id === m.message_thread_id);
   const esResposta = mateixTema && citat.from?.is_bot && String(citat.from.id) === compteDelBot_(config) && citat.message_id > 0;
   const ordre = mateixTema && ordreDelGrup_(text);
-  if (ordre && !ordre[3] && COMANDES[ordre[1].toLowerCase()] === 'afegirveritat') {
+  if (ordre && !ordre[3] && ALTES_RECULL[COMANDES[ordre[1].toLowerCase()]]) {
     // La cua ja divideix els arguments llargs. A l’historial només hi va l’ordre original.
     const frase = (citat.text || citat.caption || '').trim();
     if (frase) return {...m, text: text + ' ' + frase, ordreOriginal: text,
@@ -1326,7 +1339,9 @@ function responderComando_(mensaje, config, props, id) {
     else if (comando === 'aniversaris') respuesta.text = consultarAniversaris_(config.LIBRO, partes[3] || '');
     else if (US_PLA[comando]) respuesta.text = gestionarPla_(comando, partes[3] || '', config, props, id, new Date(mensaje.date * 1000));
     else if (comando === 'aniversari') respuesta.text = gestionarAniversari_(comando, partes[3] || '', config.LIBRO);
-    else if (comando === 'eliminarveritat') respuesta.text = eliminarVeritat_(partes[3] || '', mensaje, config, props, id);
+    else if (BAIXES_RECULL[comando]) {
+      respuesta.text = eliminarFrase_(BAIXES_RECULL[comando], partes[3] || '', mensaje, config, props, id);
+    }
     else if (comando === 'esborraraniversari') {
       // Si falla l’enviament de la resposta, el reintent no torna a esborrar cap entrada.
       const clau = 'BAIXA_ANIVERSARI_' + config.USUARIO_BOT + '_' + id;
@@ -1339,7 +1354,7 @@ function responderComando_(mensaje, config, props, id) {
         props.setProperty(clau, respuesta.text);
       }
     }
-    else respuesta.text = gestionarVerdad_(comando, partes[3] || '', config.LIBRO);
+    else respuesta.text = gestionarRecull_(comando, partes[3] || '', config.LIBRO);
   } catch (error) {
     if (!(error instanceof ErrorDePestanya)) throw error;
     memoriaGenerada = null;
@@ -1896,7 +1911,7 @@ function guardarVeritatGenerada_(argument, ultima, config, props, id) {
     operacio.frase = props.getProperty(ultima) || '';
     props.setProperty(clau, JSON.stringify(operacio));
   }
-  const resposta = operacio.frase ? gestionarVerdad_('afegirveritat', operacio.frase, config.LIBRO)
+  const resposta = operacio.frase ? gestionarRecull_('afegirveritat', operacio.frase, config.LIBRO)
     : 'Encara no he publicat cap veritat generada en aquest tema. Prova /generarveritat.';
   props.setProperty(clau, JSON.stringify({resposta}));
   return resposta;
@@ -2933,23 +2948,37 @@ function afegirMemoria_(argument, config) {
   return 'Dada desada a la memòria del grup. La tindré en compte a /chat i /generarveritat.';
 }
 
-function prepararVeritats_(libro) {
-  const hoja = trobarFull_(libro, 'Veritats', 'Verdades');
-  const ultima = hoja.getLastRow();
-  if (!ultima) {
-    hoja.getRange(1, 1).setValue('Veritat');
-    hoja.setFrozenRows(1);
-    hoja.setColumnWidth(1, 420);
+const ALTES_RECULL = {afegirveritat: 'veritat', afegirdubte: 'dubte', afegirmentida: 'mentida'};
+const BAIXES_RECULL = {eliminarveritat: 'veritat', eliminardubte: 'dubte', eliminarmentida: 'mentida'};
+const RECULLS = {
+  veritat: {nom: 'Veritats', cap: 'Veritat', confirmacio: 'Veritat desada!', duplicat: 'Aquesta veritat', baixa: 'Veritat eliminada',
+    buit: 'Encara no hi ha cap veritat. Afegeix-ne una amb /afegirveritat La teva frase.'},
+  dubte: {nom: 'Dubtes', cap: 'Dubte', confirmacio: 'Dubte desat!', duplicat: 'Aquest dubte', baixa: 'Dubte eliminat',
+    buit: 'Encara no hi ha cap dubte. Prova /afegirdubte Qui té el cable HDMI?'},
+  mentida: {nom: 'Mentides', cap: 'Mentida', confirmacio: 'Mentida desada!', duplicat: 'Aquesta mentida', baixa: 'Mentida eliminada',
+    buit: 'Encara no hi ha cap mentida. Prova /afegirmentida Sempre comencem puntuals.'}
+};
+
+function prepararVeritats_(llibre) {
+  return prepararRecull_(llibre, 'veritat');
+}
+
+function prepararRecull_(llibre, tipus) {
+  const {nom, cap} = RECULLS[tipus];
+  const full = tipus === 'veritat' ? trobarFull_(llibre, nom, 'Verdades') :
+    llibre.getSheetByName(nom) || llibre.insertSheet(nom);
+  const primera = full.getRange(1, 1);
+  if (!full.getLastRow()) {
+    primera.setValue(cap);
+    full.setFrozenRows(1);
+    full.setColumnWidth(1, 420);
   } else {
-    const titol = hoja.getRange(1, 1).getValue();
-    if (titol === 'Frase') {
-      hoja.getRange(1, 1).setValue('Veritat');
-    } else if (titol !== 'Veritat') {
-      throw new ErrorDePestanya('La cel·la A1 del full de veritats ha de dir «Veritat».');
-    }
+    const titol = primera.getValue();
+    if (tipus === 'veritat' && titol === 'Frase') primera.setValue(cap);
+    else if (titol !== cap) throw new ErrorDePestanya('La cel·la A1 de «' + nom + '» ha de dir «' + cap + '».');
   }
-  if (hoja.getName() !== 'Veritats') hoja.setName('Veritats');
-  return hoja;
+  if (full.getName() !== nom) full.setName(nom);
+  return full;
 }
 
 function prepararPendents_(llibre, props) {
@@ -3068,7 +3097,7 @@ function inventarVeritat_(llibre, veritats) {
 function acabarVeritatDiaria_(props, publicacio) {
   // L’enviament ja està confirmat. Aquests passos es poden repetir sense reenviar el missatge.
   const llibre = SpreadsheetApp.openById(publicacio.llibre);
-  gestionarVerdad_('publicada', publicacio.frase, publicacio.llibre);
+  gestionarRecull_('publicada', publicacio.frase, publicacio.llibre);
   SpreadsheetApp.flush();
   if (!publicacio.inventada) {
     prepararPendents_(llibre, props).desencuar(publicacio.id, publicacio.frase);
@@ -3145,30 +3174,34 @@ function revisarVeritatDiaria_() {
   }
 }
 
-function gestionarVerdad_(comando, argumento, libroId) {
-  const frase = argumento.trim();
-  if (comando === 'afegirveritat' && !frase) return 'Escriu /afegirveritat seguit de la frase o respon amb /afegirveritat a un missatge amb text.';
-  const llibre = SpreadsheetApp.openById(libroId);
-  const hoja = prepararVeritats_(llibre);
-  const frases = textosDeVeritats_(hoja).filter(Boolean);
-  if (comando === 'veritat') {
-    if (!frases.length) return 'Encara no hi ha cap veritat. Afegeix-ne una amb /afegirveritat La teva frase.';
-    return frases[Math.floor(Math.random() * frases.length)];
+function gestionarRecull_(ordre, argument, llibreId) {
+  const tipus = ordre === 'publicada' ? 'veritat' : ALTES_RECULL[ordre] || ordre;
+  const recull = RECULLS[tipus];
+  const frase = argument.trim();
+  if (ALTES_RECULL[ordre] && !frase) {
+    return 'Escriu /' + ordre + ' seguit de la frase o respon amb /' + ordre + ' a un missatge amb text.';
   }
-  const clave = clauDeVeritat_(frase);
-  if (frases.some(texto => clauDeVeritat_(texto) === clave)) return 'Aquesta veritat ja és a la llista.';
-  if (comando === 'afegirveritat') {
+  if (ordre === tipus && tipus !== 'veritat' && frase) {
+    return 'Escriu /' + tipus + ' sense arguments per fer un sorteig. Per desar el text, fes servir /afegir' + tipus + '.';
+  }
+  const llibre = SpreadsheetApp.openById(llibreId);
+  const full = prepararRecull_(llibre, tipus);
+  const frases = textosDeVeritats_(full).filter(Boolean);
+  if (ordre === tipus) return frases.length ? aLAtzar_(frases) : recull.buit;
+  const clau = clauDeVeritat_(frase);
+  if (frases.some(text => clauDeVeritat_(text) === clau)) return recull.duplicat + ' ja és a la llista.';
+  if (ordre === 'afegirveritat') {
     const pendents = llibre.getSheetByName(PESTANYA_PENDENTS);
-    if (pendents && textosDeVeritats_(pendents).some(text => clauDeVeritat_(text) === clave)) {
+    if (pendents && textosDeVeritats_(pendents).some(text => clauDeVeritat_(text) === clau)) {
       return 'Aquesta frase està reservada per a la veritat del dia.';
     }
   }
-  const ultima = hoja.getLastRow();
-  if (ultima === hoja.getMaxRows()) hoja.insertRowAfter(ultima);
-  // Escribe texto literal aunque la frase empiece por un signo igual.
-  hoja.getRange(ultima + 1, 1).setRichTextValue(SpreadsheetApp.newRichTextValue().setText(frase).build());
+  const ultima = full.getLastRow();
+  if (ultima === full.getMaxRows()) full.insertRowAfter(ultima);
+  // Escriu text literal fins i tot si la frase comença amb un signe igual.
+  full.getRange(ultima + 1, 1).setRichTextValue(SpreadsheetApp.newRichTextValue().setText(frase).build());
   SpreadsheetApp.flush();
-  return 'Veritat desada! Ja pot sortir amb /veritat.';
+  return recull.confirmacio + ' Ja pot sortir amb /' + tipus + '.';
 }
 
 function retirarFilesCoincidents_(full, coincideix, operacio, estat, props) {
@@ -3215,8 +3248,13 @@ function retirarFilesCoincidents_(full, coincideix, operacio, estat, props) {
   return eliminada;
 }
 
-function eliminarVeritat_(argument, missatge, config, props, id) {
-  const operacio = 'BAIXA_VERITAT_' + config.USUARIO_BOT + '_' + id;
+function clauBaixaRecull_(tipus, config, id) {
+  return 'BAIXA_' + tipus.toUpperCase() + '_' + config.USUARIO_BOT + '_' + id;
+}
+
+function eliminarFrase_(tipus, argument, missatge, config, props, id) {
+  const recull = RECULLS[tipus];
+  const operacio = clauBaixaRecull_(tipus, config, id);
   let guardada = JSON.parse(props.getProperty(operacio) || 'null');
   if (guardada && guardada.resposta) return guardada.resposta;
   function respondre(text) {
@@ -3225,34 +3263,34 @@ function eliminarVeritat_(argument, missatge, config, props, id) {
   }
 
   const frase = argument.trim().normalize('NFC');
-  if (!frase) return respondre('Copia la frase sencera després de /eliminarveritat. Exemple: /eliminarveritat Voleu descomptes pel frankfurt?');
+  if (!frase) return respondre('Copia el text exacte després de /eliminar' + tipus + ', amb els signes i els emojis.');
   if (missatge.sender_chat || !missatge.from || missatge.from.is_bot || !Number.isSafeInteger(missatge.from.id)) {
-    return respondre('Envia l’ordre des del teu compte personal per aplicar el límit d’una veritat cada 3 hores.');
+    return respondre('Envia l’ordre des del teu compte personal per aplicar el límit d’una eliminació per recull cada 3 hores.');
   }
-  const quota = 'TORN_VERITAT_' + config.GRUPO + '_' + missatge.from.id;
+  const quota = 'TORN_' + tipus.toUpperCase() + '_' + config.GRUPO + '_' + missatge.from.id;
   const torn = props.getProperty(quota);
   if (!guardada && torn) {
     if (torn.startsWith('pendent:')) return respondre('La teva eliminació anterior encara està en curs.');
     // Les versions anteriors desaven la data de caducitat de 24 h; ara desem l'instant de la baixa.
     const ultimaBaixa = torn.startsWith('fet:') ? Number(torn.slice(4)) : Number(torn) - 86400000;
-    const disponible = ultimaBaixa + ESPERA_ELIMINAR_VERITAT;
+    const disponible = ultimaBaixa + ESPERA_ELIMINAR_FRASE;
     if (disponible > Date.now()) {
       const quan = Utilities.formatDate(new Date(disponible), ZONA, 'dd/MM HH:mm');
-      return respondre('Ja has eliminat una veritat. Hi pots tornar el ' + quan + ' (hora de Barcelona).');
+      return respondre('Ja has esborrat una frase de «' + recull.nom + '». Hi pots tornar el ' + quan + ' (hora de Barcelona).');
     }
   }
 
-  const full = prepararVeritats_(SpreadsheetApp.openById(config.LIBRO));
+  const full = prepararRecull_(SpreadsheetApp.openById(config.LIBRO), tipus);
   if (!guardada) {
     const files = [];
     textosDeVeritats_(full).forEach((text, i) => { if (text.normalize('NFC') === frase) files.push(i + 2); });
-    if (!files.length) return respondre('No he trobat cap veritat amb aquest text exacte. Copia-la sencera, amb els signes i els emojis. Conserves el torn.');
+    if (!files.length) return respondre('No he trobat aquest text exacte a «' + recull.nom + '». Copia’l sencer, amb els signes i els emojis. Conserves el torn.');
     guardada = {files};
     props.setProperties({[operacio]: JSON.stringify(guardada), [quota]: 'pendent:' + id});
   }
   const coincideix = fila => full.getRange(fila, 1).getDisplayValue().trim().normalize('NFC') === frase;
   const eliminada = retirarFilesCoincidents_(full, coincideix, operacio, guardada, props);
-  const resposta = eliminada ? 'Veritat eliminada. Ja no sortirà amb /veritat.' :
+  const resposta = eliminada ? recull.baixa + '. Ja no sortirà amb /' + tipus + '.' :
     'La frase ha canviat des que has enviat l’ordre. Conserves el torn.';
   props.setProperties({[operacio]: JSON.stringify({resposta}), [quota]: eliminada ? 'fet:' + Date.now() : '0'});
   return resposta;

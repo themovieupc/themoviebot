@@ -67,18 +67,26 @@ El sorteig tria blocs a l’atzar i afavoreix les obres amb més enllaços entre
 | Canviar o cancel·lar una sessió | `/modificarplan ID [DD/MM] [descripció]` i `/esborrarplan ID`. Pots canviar només la data, només el text o les dues coses. |
 | Apuntar o esborrar un aniversari | `/afegircumple 15/05 Persona Exemple` i `/esborrarcumple 15/05 Persona Exemple`. Per esborrar-lo han de coincidir el nom i la data. |
 
-### Veritats i xat
+### Veritats, dubtes, mentides i xat
 
 | Ordre | Què fa |
 | --- | --- |
 | `/veritat` o `/fet` | Tria a l’atzar una de les frases desades. |
 | `/afegirveritat [frase]` | Respon a un missatge amb `/afegirveritat` per desar-ne el text o el peu de foto. Si escrius una frase després de l’ordre, es desa la frase que has escrit. Per exemple, `/afegirveritat La sessió comença quan trobem el cable HDMI.` |
 | `/eliminarveritat frase exacta` | Esborra la frase indicada. Cada persona pot fer una eliminació efectiva cada tres hores. |
+| `/dubte` | Mostra un dubte a l’atzar. |
+| `/afegirdubte [text]` | Respon a un missatge amb `/afegirdubte` o escriu el dubte, per exemple, `/afegirdubte Qui té el cable HDMI?` |
+| `/eliminardubte text exacte` | Esborra el dubte indicat. Per exemple, `/eliminardubte Qui té el cable HDMI?` |
+| `/mentida` | Mostra una mentida a l’atzar. |
+| `/afegirmentida [text]` | Respon a un missatge amb `/afegirmentida` o escriu la mentida, per exemple, `/afegirmentida Sempre comencem puntuals.` |
+| `/eliminarmentida text exacte` | Esborra la mentida indicada. Per exemple, `/eliminarmentida Sempre comencem puntuals.` |
 | `/generarveritat [tema]` | Inventa una frase amb el to del grup. Recorda les últimes 12 bromes publicades entre tots els temes, encara que ningú les hagi guardades. Amb `/guardarveritat` pots afegir la del teu tema a la col·lecció de `/veritat`. |
 | `/guardarveritat` | Desa l’última veritat que el bot ha generat i publicat al mateix tema de Telegram. Així la pots recuperar amb `/veritat`. |
 | `/afegirmemoria text` | Desa una dada compartida per tots els temes del grup. Per exemple, `/afegirmemoria Les sessions dels dijous són a les 18 h.` El bot la tindrà en compte a `/chat` i `/generarveritat`. |
 | `/chat pregunta` | Recorda les converses de tothom amb el bot dins del mateix tema. Per continuar un fil, cita una resposta del bot i escriu `/chat` seguit de la pregunta. |
 | `/saluda` i `/guia` | El bot et saluda o mostra la guia d’ordres del grup. |
+
+Escriu `/dubte` i `/mentida` sense arguments. Per eliminar una entrada, copia el text sencer, inclosos els signes i els emojis. Cada persona pot eliminar una frase de cada recull cada tres hores. Si el bot no troba el text, conserves el torn.
 
 ### Com continuar una conversa
 
@@ -105,6 +113,8 @@ El bot prepara les pestanyes quan les necessita. Les llistes de frases i d’ani
 | **Aniversaris** | Una fila per persona, amb les columnes `Nom`, `Dia` i `Mes`. El bot comprova els aniversaris a partir de les 8 h, hora de Barcelona. |
 | **Calendari** | Graella per setmanes on es poden escriure plans sota la data. **Aniversaris → Obre el calendari** porta al mes en curs. Fes servir l’ID de Telegram per modificar els plans creats amb una ordre. |
 | **Veritats** | Una frase per fila, a partir d’A2, sota la capçalera `Veritat`. És el recull que utilitzen `/veritat`, `/fet` i els cartells sense text. |
+| **Dubtes** | El bot crea la pestanya automàticament quan la necessita. Desa un dubte per fila a partir d’A2, sota la capçalera `Dubte`. |
+| **Mentides** | El bot crea la pestanya automàticament quan la necessita. Desa una mentida per fila a partir d’A2, sota la capçalera `Mentida`. |
 | **Memòria** | Es crea amb la primera ordre `/afegirmemoria`. La columna A identifica el grup i la B conté el text que s’ha escrit després de l’ordre. Per corregir una dada, edita el text de la columna B. Per oblidar-la, esborra la fila. |
 | **Missatges i queries al bot** | Registra les consultes directes i les ordres amb la resposta que Telegram ha confirmat, una fila per missatge enviat pel bot. Conté la data i hora de la consulta, un codi d’autor, els textos, l’ordre i els identificadors de grup, bot, tema i missatges que permeten reconstruir els fils. De les fotos només en desa el peu o la indicació `[Foto]`. |
 | **Veritats pendents** | Cua per a la publicació diària. Escriu una frase per fila a la columna A sota la capçalera. La columna B, `ID d’enviament`, la gestiona el bot. |
