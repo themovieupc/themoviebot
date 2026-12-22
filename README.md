@@ -122,7 +122,9 @@ El bot prepara les pestanyes quan les necessita. Les llistes de frases i d’ani
 | **Fototeca** | Referències de les fotos desades, amb el grup, el bot, l’ID únic i l’ID de fitxer de Telegram. El bot les torna a enviar des de Telegram sense descarregar els arxius a Drive. |
 | **Índex de fotos** | Relaciona els missatges amb les fotos que el bot ha rebut perquè les pugui identificar si algú hi reacciona més tard. La selecció que pot sortir amb `/obrelalbum` és a **Fototeca**. |
 
-A partir de les 12 h, hora de Barcelona, el bot pot publicar la primera veritat pendent i arxivar-la a **Veritats**. Amb la cua buida pot inventar-ne una localment si hi ha noms a **Aniversaris**. Si Telegram deixa un enviament en un estat incert, mira si el missatge ha arribat al grup i fes servir **Aniversaris → Revisa la veritat del dia** al full. Els activadors de Google poden executar-se amb retard.
+La publicació automàtica està desactivada amb `VERITAT_DIARIA_ACTIVA = false`. El 23 de desembre de 2026, a partir de les 12 h de Barcelona, el bot enviarà un únic comiat, «Avui és la última veritat del dia🥀». El comiat no consumeix cap frase de la cua ni entra al sorteig de `/veritat`. Les ordres manuals continuen funcionant.
+
+Per reprendre les publicacions diàries, posa `VERITAT_DIARIA_ACTIVA` a `true` a l’script. A partir de les 12 h, el bot publica la primera veritat pendent i l’arxiva a **Veritats**. Amb la cua buida pot inventar-ne una localment si hi ha noms a **Aniversaris**. Si Telegram deixa un enviament en un estat incert, mira si el missatge ha arribat al grup i fes servir **Aniversaris → Revisa la veritat del dia** al full. Els activadors de Google poden executar-se amb retard.
 
 ## Com funciona sense IA
 

@@ -5,6 +5,8 @@ const IA_ACTIVA = false;
 const ZONA = 'Europe/Madrid';
 const HORA_AVISO = 8;
 const ESPERA_ELIMINAR_FRASE = 3 * 60 * 60 * 1000;
+const VERITAT_DIARIA_ACTIVA = false;
+const COMIAT_VERITAT_DIARIA = {dia: '2026-12-23', frase: 'Avui és la última veritat del dia🥀'};
 const INICI_VERITAT_DIARIA = '2026-11-26';
 const PESTANYA_PENDENTS = 'Veritats pendents';
 const PESTANA = 'Aniversaris';
@@ -3096,12 +3098,15 @@ function inventarVeritat_(llibre, veritats) {
 
 function acabarVeritatDiaria_(props, publicacio) {
   // L’enviament ja està confirmat. Aquests passos es poden repetir sense reenviar el missatge.
-  const llibre = SpreadsheetApp.openById(publicacio.llibre);
-  gestionarRecull_('publicada', publicacio.frase, publicacio.llibre);
-  SpreadsheetApp.flush();
-  if (!publicacio.inventada) {
-    prepararPendents_(llibre, props).desencuar(publicacio.id, publicacio.frase);
+  // El comiat és únic i no ha de tornar a sortir amb /veritat.
+  if (!publicacio.comiat) {
+    gestionarRecull_('publicada', publicacio.frase, publicacio.llibre);
     SpreadsheetApp.flush();
+    if (!publicacio.inventada) {
+      const llibre = SpreadsheetApp.openById(publicacio.llibre);
+      prepararPendents_(llibre, props).desencuar(publicacio.id, publicacio.frase);
+      SpreadsheetApp.flush();
+    }
   }
   props.setProperty('ULTIMA_VERITAT_DIARIA', publicacio.dia);
   props.deleteProperty('PUBLICACIO_VERITAT');
@@ -3115,18 +3120,25 @@ function publicarVeritatDiaria_(props, config, ara) {
     return;
   }
   const dia = Utilities.formatDate(ara, ZONA, 'yyyy-MM-dd');
+  const comiat = dia === COMIAT_VERITAT_DIARIA.dia;
+  if (!VERITAT_DIARIA_ACTIVA && !comiat) return;
   if (dia < INICI_VERITAT_DIARIA || dia === config.ULTIMA_VERITAT_DIARIA ||
       Number(Utilities.formatDate(ara, ZONA, 'H')) < 12 || ara.getTime() < Number(config.VERITAT_REINTENT || 0)) return;
-  const llibre = SpreadsheetApp.openById(config.LIBRO);
-  const pendents = prepararPendents_(llibre, props);
-  const entrada = pendents.primera();
-  const veritats = prepararVeritats_(llibre);
-  const frase = entrada ? entrada.frase : inventarVeritat_(llibre, veritats);
+  let pendents, entrada, frase;
+  if (comiat) {
+    frase = COMIAT_VERITAT_DIARIA.frase;
+  } else {
+    const llibre = SpreadsheetApp.openById(config.LIBRO);
+    pendents = prepararPendents_(llibre, props);
+    entrada = pendents.primera();
+    const veritats = prepararVeritats_(llibre);
+    frase = entrada ? entrada.frase : inventarVeritat_(llibre, veritats);
+  }
   if (!frase) {
     props.setProperty('VERITAT_REINTENT', String(ara.getTime() + 60000));
     return;
   }
-  const publicacio = {dia, llibre: config.LIBRO, grup: config.GRUPO, frase, id: Utilities.getUuid(), inventada: !entrada, enviada: false};
+  const publicacio = {dia, llibre: config.LIBRO, grup: config.GRUPO, frase, id: Utilities.getUuid(), comiat, inventada: !entrada, enviada: false};
   if (frase.length > 4000 || Utilities.newBlob(JSON.stringify(publicacio)).getBytes().length > 9000) {
     throw new ErrorDePestanya('Escurça la primera veritat pendent abans de publicar-la.');
   }
@@ -3134,7 +3146,7 @@ function publicarVeritatDiaria_(props, config, ara) {
   props.setProperty('PUBLICACIO_VERITAT', JSON.stringify(publicacio));
   let missatge;
   try {
-    missatge = telegram_(config.TOKEN, 'sendMessage', {chat_id: config.GRUPO, text: 'Veritat del dia: ' + frase});
+    missatge = telegram_(config.TOKEN, 'sendMessage', {chat_id: config.GRUPO, text: comiat ? frase : 'Veritat del dia: ' + frase});
   } catch (error) {
     // Si Telegram ha rebutjat l’enviament de manera explícita, és segur reintentar-lo.
     if (error.codigo >= 400 && error.codigo < 500 && error.codigo !== 408) {
@@ -3155,9 +3167,10 @@ function revisarVeritatDiaria_() {
   const abans = props.getProperty('PUBLICACIO_VERITAT');
   if (!abans) return ui.alert('Cap enviament pendent de comprovació.');
   const p = JSON.parse(abans);
-  if (p.enviada) return ui.alert('Telegram ja ha confirmat el missatge. El bot acabarà de moure la frase al pròxim minut.');
+  if (p.enviada) return ui.alert('Telegram ja ha confirmat el missatge. El bot acabarà de registrar l’enviament al pròxim minut.');
+  const confirmar = p.comiat ? 'marca el comiat com a enviat' : 'passa-la a Veritats';
   const boto = ui.alert('Comprova el grup de Telegram', 'Hi apareix la publicació del ' + p.dia + ' amb aquesta frase?\n\n' +
-    p.frase + '\n\nSí: passa-la a Veritats. No: permet tornar-la a enviar. Cancel·la per deixar-la pendent.', ui.ButtonSet.YES_NO_CANCEL);
+    p.frase + '\n\nSí: ' + confirmar + '. No: permet reintentar-ho durant el mateix dia. Cancel·la per deixar-la pendent.', ui.ButtonSet.YES_NO_CANCEL);
   if (boto !== ui.Button.YES && boto !== ui.Button.NO) return;
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
